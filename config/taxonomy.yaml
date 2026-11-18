@@ -1,0 +1,7 @@
+# OE1 - Taxonomia de 4 ejes (Plan de Implementacion, Fase 1). Valores permitidos por eje.
+meta_minima: 40
+ejes:
+  nivel_generacion: [seleccion_heuristicas, generacion_heuristicas]
+  hibridacion: [solo_heuristico, matheuristica_manual, diseno_automatico_hibrido]
+  gestion_presupuesto: [tiempo_fijo, sin_modelo, variable_con_modelo_explicito]
+  manejo_censura: [descarte, penalizacion_constante, PAR10, capping]
