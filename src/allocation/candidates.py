@@ -31,19 +31,29 @@ def gap_range(opt: pd.DataFrame, L: int, B: float) -> tuple[float, float]:
     return float(g_min), float(max(g_max, g_min))
 
 
-def frontier(opt: pd.DataFrame, L: int, B: float, n_eps: int, factor: float) -> tuple[pd.DataFrame, float]:
-    """Frontera con lambda fijo. Devuelve (tabla por epsilon con costo, gap, holgura y si eps es alcanzable, lambda)."""
+def frontier(opt: pd.DataFrame, L: int, B: float, n_eps: int, factor: float, max_raise: int = 8) -> tuple[pd.DataFrame, float]:
+    """Frontera con lambda fijo. Devuelve (tabla por epsilon con costo, gap, holgura y si eps es alcanzable, lambda).
+
+    lambda parte de `factor` x el mayor multiplicador dual de la relajacion lineal y se multiplica por 10 mientras alguna
+    epsilon alcanzable deje holgura en el modelo ENTERO (el dual de la relajacion no garantiza penalizacion exacta en un
+    problema entero); asi la exactitud queda verificada, no supuesta.
+    """
     g_min, g_max = gap_range(opt, L, B)
     grid = np.linspace(g_min, g_max, n_eps) if g_max > g_min else np.full(n_eps, g_min)
     mult = [lambda_exact(opt, L, B, e) for e in grid]
     lam = factor * max([m for m in mult if m is not None] + [1.0])
-    rows = []
-    for e, mu in zip(grid, mult):
-        r = solve_allocation(opt, L, B, float(e), lam)
-        rows.append(dict(eps=float(e), multiplier=mu, attainable=bool(e >= g_min - 1e-12), objective=r["objective"],
-                         cost=r["cost"], cpu_pred=r["cpu_pred"], gap_final=r["gap_final"], slack=r["slack"],
-                         signature=" | ".join(f"{t}@{b:g}" for t, b in signature(r["rows"]))))
-    return pd.DataFrame(rows), lam
+    for _ in range(max_raise):
+        rows = []
+        for e, mu in zip(grid, mult):
+            r = solve_allocation(opt, L, B, float(e), lam)
+            rows.append(dict(eps=float(e), multiplier=mu, attainable=bool(e >= g_min - 1e-12), objective=r["objective"],
+                             cost=r["cost"], cpu_pred=r["cpu_pred"], gap_final=r["gap_final"], slack=r["slack"], lam=lam,
+                             signature=" | ".join(f"{t}@{b:g}" for t, b in signature(r["rows"]))))
+        fr = pd.DataFrame(rows)
+        if (fr[fr.attainable].slack.abs() < 1e-9).all():
+            break
+        lam *= 10
+    return fr, lam
 
 
 def describe(r: dict) -> dict:

@@ -8,12 +8,15 @@ o = (terminal k, presupuesto b, estado entrante sigma); su estado de salida es t
          (2) la hoja 0 usa constructivos (sigma0); las demas, mejoradores o el terminal vacio
          (3) sum_{o: s_in(o)=st} z[l,o] = sum_{o: s_out(o)=st} z[l-1,o]   para st en sigma1..sigma4 (cadena)
          (4) sum b(o) z[l,o] <= B
-         (5) sum_o g(o) z[|L|-1,o] - s <= eps,  s >= 0
+         (5) gap de la ULTIMA HOJA ACTIVA - s <= eps,  s >= 0   (el terminal vacio conserva la solucion: el gap final es
+             el que dejo el ultimo terminal ejecutado)
     c = CPU media / B (fraccion del presupuesto) y g = gap / 100 (fraccion): lam pondera magnitudes adimensionales.
 
-Forma canonica: el terminal vacio conserva el estado y no cuesta nada, asi que mover los vacios al final no cambia ni el
-objetivo ni el algoritmo ejecutado. Se exige (6) "si la hoja l es vacia, la l+1 tambien": cada arbol ejecutable
-corresponde a UNA solucion, y las k mejores asignaciones distintas se obtienen exactamente con cortes de exclusion.
+Forma canonica: el terminal vacio conserva la solucion y no cuesta nada, asi que mover los vacios al final no cambia ni
+el objetivo ni el algoritmo ejecutado. Se exige (6) "si la hoja l es vacia, la l+1 tambien": cada arbol ejecutable
+corresponde a UNA solucion, y las k mejores asignaciones distintas se obtienen exactamente con cortes de exclusion. Con
+vacios al final, la ultima hoja activa es la l con last_l = vacio_{l+1} - vacio_l = 1 (last_{L-1} = 1 - vacio_{L-1}), y
+(5) se impone con big-M solo en ella.
 Coeficientes escalados x10^5 a enteros (Anexo B.1).
 """
 from __future__ import annotations
@@ -91,7 +94,11 @@ class _Model:
             if 0 < l < L - 1:                                                                     # (6) forma canonica
                 m.Add(sum(v for i, v in z[l + 1].items() if i in null) >= sum(v for i, v in z[l].items() if i in null))
         m.Add(sum(b[i] * v for zl in z for i, v in zl.items()) <= round(B * SCALE))               # (4)
-        self.qual = m.Add(sum(g[i] * v for i, v in z[-1].items()) - self.s <= round(eps * SCALE))  # (5)
+        nul = [sum(v for i, v in z[l].items() if i in null) for l in range(L)] + [1]
+        big = max(g) + 1
+        for l in range(L):                                                                        # (5) en la ultima hoja activa
+            last = nul[l + 1] - nul[l]
+            m.Add(sum(g[i] * v for i, v in z[l].items()) - self.s <= round(eps * SCALE) + big * (1 - last))
         m.Minimize(LSCALE * sum(c[i] * v for zl in z for i, v in zl.items()) + round(lam * LSCALE) * self.s)
 
     def exclude(self, chosen: list[int]) -> None:
@@ -130,11 +137,12 @@ def _solve(md: _Model, time_limit: float, seed: int, workers: int, presolve: boo
         obj, slack = sv.ObjectiveValue() / md.den, sv.Value(md.s) / SCALE
         chosen = [next(i for i, v in zl.items() if sv.Value(v)) for zl in md.z]
         rows = [md.opt.loc[i, ROW_COLS].to_dict() for i in chosen]
+    act = [r for r in rows if r["terminal"] != NULL]
     bound = sv.BestObjectiveBound() / md.den if st != cp_model.INFEASIBLE else None
     tr.append(("final", sec, obj, bound))
     first = next((t[1] for t in tr if t[0] == "incumbent"), None)
     return dict(status=status, objective=obj, cost=sum(r["c"] for r in rows) if rows else None,
-                cpu_pred=sum(r["cpu_s"] for r in rows) if rows else None, gap_final=rows[-1]["g"] if rows else None,
+                cpu_pred=sum(r["cpu_s"] for r in rows) if rows else None, gap_final=act[-1]["g"] if rows else None,
                 slack=slack, bound=bound, seconds=sec, first_solution_s=first, branches=sv.NumBranches(),
                 conflicts=sv.NumConflicts(), rows=rows, chosen=chosen, trace=tr)
 
@@ -161,16 +169,25 @@ def kbest(opt: pd.DataFrame, L: int, B: float, eps: float, lam: float, k: int, s
 
 # --- lambda por penalizacion exacta ----------------------------------------------------
 def lambda_exact(opt: pd.DataFrame, L: int, B: float, eps: float) -> float | None:
-    """Multiplicador dual de la restriccion de calidad (5) en la relajacion lineal con (5) dura (sin holgura).
+    """Mayor multiplicador dual de las restricciones de calidad (5) en la relajacion lineal con (5) dura (sin holgura).
 
     Por el principio de penalizacion exacta, una penalizacion lam mayor que ese multiplicador hace que la holgura solo se
-    use cuando eps es inalcanzable. Devuelve None si la relajacion es infactible (eps inalcanzable aun relajado).
+    use cuando eps es inalcanzable (se verifica despues con el modelo entero). None si la relajacion es infactible.
     """
     idx = [(l, i) for l in range(L) for i in leaf_options(opt, l)]
     col = {v: j for j, v in enumerate(idx)}
-    n = len(idx)
+    n, null = len(idx), set(opt.index[opt.role == "null"])
     cvec = np.array([opt.c[i] for _, i in idx])
-    A_eq, b_eq = [], []
+    states = sorted((set(opt.s_in) | set(opt.s_out)) - {0})
+    A_eq, b_eq, A_ub, b_ub = [], [], [], []
+
+    def nullrow(l):
+        r = np.zeros(n)
+        if l < L:
+            for i in leaf_options(opt, l):
+                if i in null:
+                    r[col[l, i]] = 1
+        return r
     for l in range(L):
         row = np.zeros(n)
         for i in leaf_options(opt, l):
@@ -178,7 +195,7 @@ def lambda_exact(opt: pd.DataFrame, L: int, B: float, eps: float) -> float | Non
         A_eq.append(row)
         b_eq.append(1)
         if l:
-            for st in sorted((set(opt.s_in) | set(opt.s_out)) - {0}):
+            for st in states:
                 row = np.zeros(n)
                 for i in leaf_options(opt, l):
                     if opt.s_in[i] == st:
@@ -188,9 +205,19 @@ def lambda_exact(opt: pd.DataFrame, L: int, B: float, eps: float) -> float | Non
                         row[col[l - 1, i]] -= 1
                 A_eq.append(row)
                 b_eq.append(0)
-    bud, qual = np.array([opt.budget[i] for _, i in idx]), np.zeros(n)
-    for i in leaf_options(opt, L - 1):
-        qual[col[L - 1, i]] = opt.g[i]
-    res = linprog(cvec, A_ub=np.vstack([bud, qual]), b_ub=[B, eps], A_eq=np.array(A_eq), b_eq=b_eq, bounds=(0, 1),
-                  method="highs")
-    return float(abs(res.ineqlin.marginals[1])) if res.status == 0 else None
+        if 0 < l < L - 1:
+            A_ub.append(nullrow(l) - nullrow(l + 1))
+            b_ub.append(0)
+    A_ub.append(np.array([opt.budget[i] for _, i in idx]))
+    b_ub.append(B)
+    big, q0 = float(opt.g.max()) + 1, len(A_ub)
+    for l in range(L):                       # sum g z_l + big * last_l <= eps + big, last_l = null_{l+1} - null_l
+        row = np.zeros(n)
+        for i in leaf_options(opt, l):
+            row[col[l, i]] = opt.g[i]
+        nxt = nullrow(l + 1) if l < L - 1 else None
+        last = (nxt if nxt is not None else 0) - nullrow(l)
+        A_ub.append(row + big * last)
+        b_ub.append(eps + big - (big if l == L - 1 else 0))
+    res = linprog(cvec, A_ub=np.vstack(A_ub), b_ub=b_ub, A_eq=np.array(A_eq), b_eq=b_eq, bounds=(0, 1), method="highs")
+    return float(np.max(np.abs(res.ineqlin.marginals[q0:]))) if res.status == 0 else None

@@ -23,25 +23,34 @@ def enumerate_allocation(opt: pd.DataFrame, L: int, B: float, eps: float, lam: f
     b = [round(v * SCALE) for v in opt.budget]
     s_in, s_out, Bi = opt.s_in.tolist(), opt.s_out.tolist(), round(B * SCALE)
     best = [None, None]
+    null = set(opt.index[opt.role == "null"])
 
-    def walk(l: int, state: int, used: int, cost, chain: list[int]) -> None:
+    def close(tot, last_g, chain):
+        tot = tot + lam_i * max(0, last_g - e)                  # calidad en la ultima hoja activa
+        if best[0] is None or tot < best[0] - 1e-15:
+            best[0], best[1] = tot, chain
+
+    def walk(l: int, state: int, used: int, cost, chain: list[int], last_g) -> None:
+        if l == L:
+            close(cost, last_g, chain)
+            return
+        if l >= 1:                                              # detenerse: el resto de las hojas son vacias
+            nul = [i for i in leaf_options(opt, l) if i in null and s_in[i] == state]
+            if nul:
+                close(cost, last_g, chain + nul[:1] * (L - l))
         for i in leaf_options(opt, l):
-            if s_in[i] != state or used + b[i] > Bi:
+            if i in null or s_in[i] != state or used + b[i] > Bi:
                 continue
-            tot = cost + mul * c[i]
-            if l == L - 1:
-                tot += lam_i * max(0, g[i] - e)
-                if best[0] is None or tot < best[0] - 1e-15:
-                    best[0], best[1] = tot, chain + [i]
-            else:
-                walk(l + 1, s_out[i], used + b[i], tot, chain + [i])
+            walk(l + 1, s_out[i], used + b[i], cost + mul * c[i], chain + [i], g[i])
 
-    walk(0, 0, 0, 0, [])
+    walk(0, 0, 0, 0, [], 0)
     if best[0] is None:
         return None, None
     return best[0] / den, [opt.loc[i, ROW_COLS].to_dict() for i in best[1]]
 
 
 def float_objective(rows: list[dict], eps: float, lam: float) -> float:
-    """Objetivo en coma flotante de una asignacion (sum c + lam * max(0, g_ultima - eps))."""
-    return sum(r["c"] for r in rows) + lam * max(0.0, rows[-1]["g"] - eps)
+    """Objetivo en coma flotante de una asignacion (sum c + lam * max(0, g de la ultima hoja activa - eps))."""
+    from src.allocation.cp_model import NULL
+    act = [r for r in rows if r["terminal"] != NULL]
+    return sum(r["c"] for r in rows) + lam * max(0.0, act[-1]["g"] - eps)

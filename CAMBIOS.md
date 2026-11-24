@@ -74,3 +74,17 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
   `scripts/pilot_censoring.py` (equivalen a `python run.py --only bks` y `--only pilot`).
 - Todas las salidas viven en `results/<perfil>/`; `run.json` guarda el hash y el flujo se detiene ante salidas de otra
   configuración.
+
+## Segunda ronda (24 nov, tarde)
+- **Partición por dificultad comparable (decisión del autor):** BPP solo con tripletas (t120 entrenamiento, t60
+  validación, t249 prueba; óptimo conocido n/3) y PFSP con 50×10 entrenamiento, 20×20 validación y 50×20 + 100×10 prueba
+  (20 instancias). Motivo: con Falkenauer U como entrenamiento la asignación aprendida era trivial (búsqueda local llega al
+  óptimo casi gratis) y no transfería a las tripletas. Ajuste a V9c 5.3. Efecto colateral: la etapa bks de BPP deja de
+  necesitar CP-SAT (óptimo conocido) y el cómputo total estimado baja a ~7 h.
+- **Calibración del reloj:** el criterio pasa a ser la mediana por núcleo (un bloque aislado de 2 s con interrupción del
+  sistema hacía caer al modo grueso). Se sigue registrando el peor bloque.
+- **Corrección del modelo (error real detectado por la verificación CP-SAT = DP en PFSP):** la restricción de calidad (5)
+  se evaluaba en la última hoja aunque fuera un terminal vacío, usando el gap medio del pool. Ahora se impone en la última
+  hoja ACTIVA (big-M con vacíos al final); el DP se resuelve por número de hojas activas y el enumerador puede detenerse.
+- **λ:** el multiplicador de la relajación lineal no garantiza penalización exacta en el modelo entero; se parte de él y se
+  multiplica por 10 hasta que la holgura sea nula en todas las ε alcanzables (verificado, no supuesto).
