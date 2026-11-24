@@ -57,7 +57,7 @@ model:
   depths_verify: [2, 3, 4]        # verificacion CP-SAT = DP (V9c OE3)
   depth: 3                        # profundidad de las asignaciones de OE4 y OE5 (8 hojas)
   budget_per_leaf: 0.25           # B = hojas x 0,25 s
-  eps_slack: 1.2                  # epsilon del punto principal = 1,2 x menor gap alcanzable
+  eps_slack: 1.0                  # [der] epsilon principal = menor gap alcanzable: mejor calidad al menor CPU (ver DECISIONES_DISENO_V9c.md, D16)
   eps_grid: 10                    # [der] >= 10 valores de epsilon en la frontera (V9c 2.3)
   lambda_factor: 10               # [der] lambda = 10 x multiplicador dual de (5) (penalizacion exacta)
   n_candidates: 20                # [der] N = 20 (Anexo D: IC de rho y azar de top-k)

@@ -88,3 +88,5 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
   hoja ACTIVA (big-M con vacíos al final); el DP se resuelve por número de hojas activas y el enumerador puede detenerse.
 - **λ:** el multiplicador de la relajación lineal no garantiza penalización exacta en el modelo entero; se parte de él y se
   multiplica por 10 hasta que la holgura sea nula en todas las ε alcanzables (verificado, no supuesto).
+
+- **Punto principal (decisión del autor):** `eps_slack` pasa de 1,2 a 1,0 (ε = menor gap alcanzable). Justificación completa en `../Propuestas/DECISIONES_DISENO_V9c.md` (D16).
