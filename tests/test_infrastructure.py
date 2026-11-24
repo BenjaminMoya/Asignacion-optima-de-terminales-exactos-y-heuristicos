@@ -19,7 +19,7 @@ def _square(x):
 def test_fine_clock_resolution_and_calibration():
     assert timing.measure_resolution(time.perf_counter, 5000) < 1e-3
     cal = timing.calibrate(0.5, 3)
-    assert all(abs(r - 1) < 0.10 for r in cal["ratios"])          # sin fijar el nucleo, tolerancia amplia
+    assert abs(cal["ratio_median"] - 1) < 0.05                     # criterio de produccion: mediana (sin fijar el nucleo)
     assert timing.b_min_for(0.015625) == 0.15625 and timing.b_min_for(2e-7) == 0.01
 
 
