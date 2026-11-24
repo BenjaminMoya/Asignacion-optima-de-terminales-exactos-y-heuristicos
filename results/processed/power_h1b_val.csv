@@ -1,9 +1,0 @@
-domain,alt,n_test,sd_delta,power
-bpp,uniforme,40,0.26192261658854155,1.0
-bpp,aleatoria,40,0.23650212274872742,1.0
-bpp,todo_exacto,40,0.39373385980499637,1.0
-bpp,todo_heuristico,40,0.02110563494563805,1.0
-pfsp,uniforme,20,0.32674623192673297,1.0
-pfsp,aleatoria,20,0.13671077330052273,1.0
-pfsp,todo_exacto,20,0.7292766411179461,0.754
-pfsp,todo_heuristico,20,0.029583171104587885,1.0

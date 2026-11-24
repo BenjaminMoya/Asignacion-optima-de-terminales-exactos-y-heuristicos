@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import itertools
-import time
 
 from ortools.sat.python import cp_model
 
 from src.core.base_terminal import BaseTerminal
+from src.core.timing import clock
 from src.terminals.pfsp.heuristics import _start
 
 
@@ -79,8 +79,8 @@ class PFSPCPSatWindow(BaseTerminal):
         w = min(self.w, inst.n)
         censored, it = False, 0
         for a in range(0, inst.n - w + 1, max(1, w // 2)):
-            remaining = limit - (time.process_time() - t0) - 0.05
-            if remaining <= 0.02 or (self.max_iters is not None and it >= self.max_iters):
+            remaining = self.solver_time(t0, limit)
+            if remaining <= 0.002 or (self.max_iters is not None and it >= self.max_iters):
                 return seq, True, None
             it += 1
             new, st = self._solve_window(inst, seq, a, w, remaining, seed)
@@ -110,7 +110,7 @@ class PFSPBnBWindow(BaseTerminal):
 
         def dfs(c, chosen, left):
             nodes[0] += 1
-            if nodes[0] % 256 == 0 and self.expired(t0, limit):
+            if nodes[0] % 32 == 0 and self.expired(t0, limit):
                 timeout[0] = True
             if timeout[0]:
                 return

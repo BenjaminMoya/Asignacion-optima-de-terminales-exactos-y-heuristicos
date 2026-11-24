@@ -1,6 +1,0 @@
-test,p,median_diff,rank_biserial,ci_lo,ci_hi,n,mean,upper,boot_upper,reject,lo,hi,value,domain
-h3_total,0.9999999783976847,-185.84375,-1.0,-185.84375,-185.84375,30.0,,,,,,,,pfsp
-h3_selection,2.160231528913744e-08,28.21875,1.0,28.21875,28.21875,30.0,,,,,,,,pfsp
-h3b,0.0,,,,,30.0,0.0,0.0,0.0,True,,,,pfsp
-spearman,,,,,,,0.9999999999999999,,,,0.9999999999999999,0.9999999999999999,,pfsp
-saving_selection,,,,,,,,,,,,,0.43941605839416054,pfsp

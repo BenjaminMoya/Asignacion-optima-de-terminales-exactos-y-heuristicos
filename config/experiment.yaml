@@ -1,0 +1,112 @@
+# Parametros del experimento (Propuesta V9c; tabla de justificacion en el Anexo D).
+# Es la UNICA fuente de numeros del codigo. Cambiar un valor cambia el hash de configuracion e invalida las salidas.
+# Tipo de justificacion entre corchetes: [lit] literatura, [der] derivado, [cal] calibrado en validacion, [conv] convencion.
+
+run:
+  workers: 3                      # [der] 4 nucleos fisicos, uno reservado al sistema (V9c 5.1)
+  first_core: 1
+
+clock:
+  mode: fine                      # [cal] perf_counter en proceso fijado; 'coarse' = process_time (plan B, 1.1)
+  calibration_tol: 0.03           # [der] cuantizacion de process_time en 2 s = 0,8 %; margen x3,75
+  calibration_seconds: 2.0
+  calibration_reps: 5
+  canary_seconds: 0.07            # cada canario = mediana de 3 trabajos de ~0,07 s
+  canary_block: 50                # corridas entre canarios
+  canary_tol: 0.03
+
+budgets:
+  floor: 0.01                     # [der] V9c 5.1: b_min = max(0,01 s; 10 x resolucion)
+  resolution_factor: 10
+  b_max: 1.0
+  levels: 15                      # [der] razon constante 100^(1/14) = 1,39
+
+states:
+  cuts_pct: [5.0, 1.0]            # [cal] s1: gap > 5; s2: (1, 5]; s3: (0, 1]; s4: gap = 0 (V9c 2.3)
+  zero_tol: 1.0e-9
+
+profiling:
+  seeds: 30                       # [cal] verificado con el criterio de precision
+  precision_halfwidth_max: 0.10   # [conv] semiamplitud IC95 % <= 10 % de la media de la celda
+  state_targets_gap_pct: {1: 10.0, 2: 2.5, 3: 0.5}
+  pool_iters: [1, 3, 10, 30, 100, 300]   # [der] pool determinista: iteraciones, no segundos
+  instances_per_class: null       # null = todas las de entrenamiento
+
+censoring:
+  target: [0.30, 0.70]            # [conv] V9c 2.5 y Anexo D
+  exact_reserve_frac: 0.2         # reserva de tiempo para construir el modelo y leer la solucion
+  exact_reserve_max: 0.05
+  pilot:
+    seeds: 3
+    instances_per_class: 5
+    budgets_idx: [0, 4, 7, 10, 14]
+    grid:
+      bpp:  {CPSAT: {m: [4, 6, 8, 10, 12]}, SubMIP_HiGHS: {m: [4, 6, 8, 10, 12]}}
+      pfsp: {CPSAT_Window: {window: [4, 5, 6, 7, 8]}, BnB_Window: {window: [4, 5, 6, 7]}}
+
+bks:
+  bpp_cap_s: 3600                 # [conv] tope por instancia
+  bpp_global_budget_h: 8          # [conv] presupuesto global; lo no cerrado se marca
+  bpp_workers: 3                  # referencia, no se mide como costo: CP-SAT usa los 3 nucleos
+  pfsp_file: official_instances/PFSP/best_lb_up.txt
+  pfsp_url: http://mistic.iict-heig-vd.ch/taillard/problemes.dir/ordonnancement.dir/flowshop.dir/best_lb_up.txt
+  pfsp_crosscheck_pdf: "official_instances/PFSP/20261004 Better solutions PFSP v12.pdf"
+  pfsp_expected_open: [ta051, ta054, ta055, ta059, ta060]
+
+model:
+  depths_verify: [2, 3, 4]        # verificacion CP-SAT = DP (V9c OE3)
+  depth: 3                        # profundidad de las asignaciones de OE4 y OE5 (8 hojas)
+  budget_per_leaf: 0.25           # B = hojas x 0,25 s
+  eps_slack: 1.2                  # epsilon del punto principal = 1,2 x menor gap alcanzable
+  eps_grid: 10                    # [der] >= 10 valores de epsilon en la frontera (V9c 2.3)
+  lambda_factor: 10               # [der] lambda = 10 x multiplicador dual de (5) (penalizacion exacta)
+  n_candidates: 20                # [der] N = 20 (Anexo D: IC de rho y azar de top-k)
+  kbest: 200
+  kbest_max: 1600
+  solver_seeds: 30                # corridas de CP-SAT para la convergencia del optimizador (Anexo B.5)
+  solver_time_limit: 60
+
+oe4:
+  exec_seeds: 10                  # [cal] semillas de ejecucion de la matriz
+  design_seeds: 30                # [conv] replicas de la carrera
+  t_first: [3, 5, 8]              # [lit] irace usa 5 por defecto (por confirmar en [12])
+  alpha: [0.05, 0.10]
+  top_k: 3
+  instances_per_class: null
+
+oe5:
+  partition: test
+  instances_per_class: null
+  exploratory: true
+  seeds: 30
+  delta_pp: 0.5                   # [der] menor que el estado mas estrecho (s3, 1 pp)
+  delta_sensitivity: [0.25, 1.0]
+  alpha: 0.05
+  savings_threshold: 0.70         # [conv] ahorro >= 30 % (meta de OE4)
+  savings_sensitivity: [0.5, 0.9]
+  perm_exact_max_n: 20
+  perm_mc: 100000
+  bca_boot: 10000
+  power_sims: 2000
+  gp: {pop: 10, gens: 6, seeds: 30, fitness_instances: 5}
+
+tau_eval: {bpp: 1.0, pfsp: 1.0}   # gap objetivo (%) del costo PAR10 de un arbol: igual al limite de s3 (V9c 3.3)
+par_factor: 10                    # [lit] PAR10 (ParamILS [7]); sensibilidad x2
+par_sensitivity: 2
+
+curves:
+  min_points: 30
+  max_step_frac: 0.25
+  grid_points: 200
+  min_replicas: 30
+
+# Perfil de humo: valida el flujo completo en minutos. Sus resultados NO son experimentales.
+quick:
+  profiling: {seeds: 3, instances_per_class: 1}
+  budgets: {levels: 5}
+  censoring: {pilot: {seeds: 1, instances_per_class: 1, budgets_idx: [0, 2, 4]}}
+  bks: {bpp_cap_s: 20, bpp_global_budget_h: 0.05}
+  model: {depths_verify: [2, 3], n_candidates: 6, solver_seeds: 3, kbest: 50, kbest_max: 200}
+  oe4: {exec_seeds: 2, design_seeds: 5, t_first: [2, 3], instances_per_class: 3}
+  oe5: {instances_per_class: 2, seeds: 3, perm_mc: 2000, bca_boot: 1000, power_sims: 200, gp: {pop: 4, gens: 2, seeds: 3, fitness_instances: 2}}
+  curves: {min_replicas: 3}

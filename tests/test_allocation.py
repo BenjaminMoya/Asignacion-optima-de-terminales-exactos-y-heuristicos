@@ -1,105 +1,107 @@
+"""OE3: celdas de perfilado (5 estados, exito, censura), modelo de asignacion, DP, enumeracion, lambda exacta,
+k mejores y candidatas (V9c 2.3, Anexos B.1 a B.4)."""
 import numpy as np
 import pandas as pd
 import pytest
 
-from fixtures import bpp_head, synthetic_options
-from src.allocation.anytime import ITER_GRID, aggregate_anytime, run_gap_on_grid
-from src.allocation.cp_model import default_limits, options, solve_allocation
-from src.allocation.dp import candidates, solve_dp
-from src.allocation.enumerator import enumerate_allocation
-from src.analysis.benchmark import _pool
-from src.profiling.exporter import build_cells, isotonic_decreasing, state_of_gap
+from src.allocation.candidates import candidates, frontier, gap_range
+from src.allocation.cp_model import NULL, kbest, lambda_exact, options, signature, solve_allocation
+from src.allocation.dp import solve_dp
+from src.allocation.enumerator import enumerate_allocation, float_objective
+from src.profiling.exporter import annotate_runs, build_cells, isotonic_decreasing, state_of_gap
+from tests.fixtures import synthetic_cells
 
 
-@pytest.mark.parametrize("L,bpl,slack,lam", [(2, 0.2, 1.0, 10), (2, 0.1, 1.5, 1), (3, 0.3, 1.2, 100), (3, 0.12, 0.8, 5)])
-def test_cpsat_dp_and_enumeration_agree(L, bpl, slack, lam):
-    opt = synthetic_options()
-    B, eps = default_limits(opt, L, bpl, slack)
-    cp, dp, (obj, _) = solve_allocation(opt, L, B, eps, lam, time_limit=60), solve_dp(opt, L, B, eps, lam), enumerate_allocation(opt, L, B, eps, lam)
-    assert cp["status"] == "OPTIMAL" and obj is not None
-    assert cp["objective"] == pytest.approx(obj, abs=1e-9) and dp["objective"] == pytest.approx(obj, abs=1e-9)
-    assert cp["trace"][-1][3] == "final" and cp["bound"] <= cp["objective"] + 1e-9
+def _opt(L, seed=0):
+    cells, sg = synthetic_cells(seed)
+    B = 0.25 * L
+    return options(cells, sg, B), B
 
 
-@pytest.mark.parametrize("L", [8, 16])
-def test_cpsat_matches_dp_on_deep_trees(L):
-    opt = synthetic_options(1)
-    B, eps = default_limits(opt, L, 0.2, 1.1)
-    cp, dp = solve_allocation(opt, L, B, eps, 10, time_limit=120), solve_dp(opt, L, B, eps, 10)
-    assert cp["status"] == "OPTIMAL" and cp["objective"] == pytest.approx(dp["objective"], abs=1e-9)
+def test_states_and_cuts():
+    assert [state_of_gap(g) for g in (6, 5, 1.0001, 1, 0.3, 0)] == [1, 2, 2, 3, 3, 4]
 
 
-def test_solution_respects_chain_typing_and_budget():
-    opt = synthetic_options()
-    B, eps = default_limits(opt, 8, 0.2, 1.2)
-    for r in (solve_allocation(opt, 8, B, eps, 10, time_limit=60), solve_dp(opt, 8, B, eps, 10)):
-        rows = r["rows"]
-        assert rows[0]["s_in"] == 0 and rows[0]["terminal"] in ("FFD", "BFD")        # constructivo solo en la primera hoja
-        assert all(x["terminal"] not in ("FFD", "BFD") for x in rows[1:])
-        assert all(rows[l]["s_out"] == rows[l + 1]["s_in"] for l in range(7))         # cadena de estados
-        assert sum(x["budget"] for x in rows) <= B + 1e-9
+def test_success_censoring_and_par_follow_annex_b2():
+    raw = pd.DataFrame([
+        dict(state_in=1, gap_in=8.0, cost=102, ref=100, timeout=True, budget=0.1, cpu_time=0.1),   # s1 -> s2: exito
+        dict(state_in=3, gap_in=0.8, cost=100.5, ref=100, timeout=True, budget=0.1, cpu_time=0.1),  # s3, 0,5 < 0,8: exito
+        dict(state_in=3, gap_in=0.5, cost=100.5, ref=100, timeout=True, budget=0.1, cpu_time=0.1),  # s3 sin mejora: censurada
+        dict(state_in=2, gap_in=3.0, cost=103, ref=100, timeout=False, budget=0.1, cpu_time=0.05),  # sin mejora, sin timeout
+    ])
+    d = annotate_runs(raw)
+    assert d.success.tolist() == [True, True, False, False]
+    assert d.censored.tolist() == [False, False, True, False]
+    assert d.par.tolist() == pytest.approx([0.1, 0.1, 1.0, 1.0])
 
 
-def test_slack_makes_tight_quality_feasible_and_lambda_trades_off():
-    opt = synthetic_options()
-    B, _ = default_limits(opt, 4, 0.25)
-    lo, hi = solve_dp(opt, 4, B, 0.01, 0.1), solve_dp(opt, 4, B, 0.01, 1000)          # eps inalcanzable
-    assert lo["status"] == hi["status"] == "OPTIMAL" and lo["slack"] > 0               # la holgura evita la infactibilidad
-    assert hi["gap_final"] <= lo["gap_final"] + 1e-9 and hi["cost"] >= lo["cost"] - 1e-9
-
-
-def test_zero_budget_and_train_guard():
-    opt = synthetic_options()
-    r = solve_dp(opt, 4, 0.0, 100.0)                       # B = 0: solo constructivo y terminales vacios (no consumen presupuesto)
-    assert r["status"] == "OPTIMAL" and all(x["budget"] == 0 for x in r["rows"])
-    assert solve_allocation(opt, 4, 0.0, 100.0, time_limit=30)["objective"] == pytest.approx(r["objective"], abs=1e-9)
-    cells = pd.DataFrame(dict(terminal="SwapLS", kind="H", role="improver", budget=0.1, state_in=1, tau=2, c_cpu=.1, g_bar=2.0,
-                              partition="val"), index=[0])
-    with pytest.raises(ValueError):
-        options(cells, pd.DataFrame(dict(state=[1], g_state=[5.0])))
-
-
-def test_candidates_are_distinct_and_ordered_by_gap():
-    opt = synthetic_options()
-    cs = candidates(opt, 8, 6)
-    sigs = {tuple((x["terminal"], x["budget"]) for x in c["rows"]) for c in cs}
-    assert 1 <= len(cs) <= 6 and len(sigs) == len(cs)
-    assert [c["gap_final"] for c in cs] == sorted(c["gap_final"] for c in cs)
-
-
-def _raw():
+def test_cells_tau_kappa_isotonic_and_confusion():
     rows = []
-    for b, cpu, cost in ((0.05, .04, 12), (0.5, .4, 10)):
-        for seed, (c, t) in enumerate(((cost, cpu), (cost + (0 if b > .1 else 1), cpu * 1.1))):
-            rows.append(dict(domain="bpp", klass="u120", partition="train", instance="i0", terminal="LS", kind="H", role="improver",
-                             budget=b, state_in=1, seed=seed, cost=c, cpu_time=t, censored=False))
-    return pd.DataFrame(rows)
+    for b, cost in ((0.1, 106), (0.2, 103), (0.3, 104), (0.4, 101)):
+        for seed in range(4):
+            rows.append(dict(domain="bpp", klass="u120", partition="train", instance="i", terminal="SwapLS", kind="H", role="improver",
+                             budget=b, state_in=1, seed=seed, cost=cost + (seed % 2), cpu_time=b, timeout=False, overrun=False,
+                             ref=100.0, gap_in=10.0))
+    cells, conf, _ = build_cells(pd.DataFrame(rows))
+    assert np.all(np.diff(cells.g_bar) <= 1e-12) and cells.kappa.between(0, 1).all() and conf.to_numpy().sum() == 16
+    assert np.allclose(isotonic_decreasing(np.array([3, 1, 2, 0])), [3, 1.5, 1.5, 0])
 
 
-def test_profile_cells_tau_kappa_isotonic_and_confusion():
-    cells, conf = build_cells(_raw(), {"i0": 10.0})
-    c = cells.sort_values("budget").reset_index(drop=True)
-    assert c.c_cpu.tolist() == pytest.approx([0.042, 0.42]) and set(c.tau) <= {1, 2, 3}
-    assert c.g_raw.iloc[1] == pytest.approx(0.0) and c.g_bar.is_monotonic_decreasing                       # isotonica no creciente en b
-    assert c.kappa.between(0, 1).all() and (c.e_trans >= 0).all() and conf.to_numpy().sum() == 4
-    assert state_of_gap(6) == 1 and state_of_gap(5) == 2 and state_of_gap(1) == 3
-    y = isotonic_decreasing(np.array([5.0, 6.0, 3.0, 4.0, 1.0]))
-    assert np.all(np.diff(y) <= 1e-12) and y[0] == pytest.approx(5.5)
+def test_options_guard_normalization_and_overrun_exclusion():
+    cells, sg = synthetic_cells()
+    opt = options(cells, sg, 2.0)
+    imp = opt[opt.role == "improver"]
+    assert np.allclose(imp.c, imp.cpu_s / 2.0) and np.allclose(opt.g, opt.gap_pct / 100)
+    assert set(opt[opt.role == "null"].s_in) >= {1, 2, 3, 4}
+    bad = cells.assign(overrun_rate=np.where(cells.budget == 0.05, 0.9, 0.0))
+    assert (options(bad, sg, 2.0).query("role == 'improver'").budget > 0.05).all()
+    with pytest.raises(ValueError):
+        options(cells.assign(partition="val"), sg, 2.0)
 
 
-def test_pool_gives_one_solution_per_reachable_state():
-    inst = bpp_head("u120", 40)
-    p = _pool(inst, 0.05)
-    assert p["states"] and all(state_of_gap(x["gap"]) == s for s, x in p["states"].items())
-    assert all(inst.is_feasible(x["sol"]) for x in p["states"].values())
+@pytest.mark.parametrize("L,eps,lam", [(4, 0.01, 10.0), (4, 0.0, 1.0), (8, 0.02, 10.0)])
+def test_cpsat_dp_and_enumeration_agree(L, eps, lam):
+    opt, B = _opt(L)
+    a, b = solve_allocation(opt, L, B, eps, lam), solve_dp(opt, L, B, eps, lam)
+    assert a["status"] == "OPTIMAL" and abs(a["objective"] - b["objective"]) < 1e-9
+    if L == 4:
+        e, rows = enumerate_allocation(opt, L, B, eps, lam)
+        assert abs(e - a["objective"]) < 1e-9
+        f, _ = enumerate_allocation(opt, L, B, eps, lam, scaled=False)
+        assert abs(float_objective(a["rows"], eps, lam) - f) < 1e-9   # la solucion escalada es optima en coma flotante (B.1)
 
 
-def test_convergence_is_indexed_by_iteration():
-    tr = pd.DataFrame({"iter": [10, 20, 500, 500], "incumbent": [10.0, 8.0, 8.0, 8.0], "bound": [2.0, 4.0, 8.0, 8.0],
-                       "event": ["incumbent", "incumbent", "incumbent", "final"]})
-    g = run_gap_on_grid(tr)
-    assert g[0] == 100.0 and g[-1] == 0.0 and len(g) == len(ITER_GRID) == 200      # sin incumbente = 100 %, final = optimo
-    assert np.all(np.diff(g) <= 1e-9)
-    conv = pd.concat([tr.assign(domain="bpp", klass="u", leaves=4, lam=10, seed=s) for s in range(3)])
-    a = aggregate_anytime(conv)
-    assert {"gap_mean", "gap_q25", "gap_q75", "iter"} <= set(a.columns) and a.n_runs.iloc[0] == 3 and len(a) == 200
+def test_chain_budget_builders_and_canonical_nulls():
+    opt, B = _opt(8)
+    r = solve_allocation(opt, 8, B, 0.02, 10.0)
+    rows = r["rows"]
+    assert rows[0]["s_in"] == 0 and all(x["s_in"] > 0 for x in rows[1:])
+    assert all(a["s_out"] == b["s_in"] for a, b in zip(rows, rows[1:]))
+    assert sum(x["budget"] for x in rows) <= B + 1e-9
+    nulls = [x["terminal"] == NULL for x in rows[1:]]
+    assert nulls == sorted(nulls)                                  # los vacios quedan al final
+
+
+def test_kbest_are_distinct_ordered_and_start_with_optimum():
+    opt, B = _opt(4)
+    ks = kbest(opt, 4, B, 0.01, 10.0, 15)
+    objs = [k["objective"] for k in ks]
+    assert len({signature(k["rows"]) for k in ks}) == len(ks) == 15
+    assert objs == sorted(objs) and abs(objs[0] - solve_dp(opt, 4, B, 0.01, 10.0)["objective"]) < 1e-9
+
+
+def test_lambda_exact_makes_slack_zero_when_eps_attainable():
+    opt, B = _opt(4)
+    g_min, g_max = gap_range(opt, 4, B)
+    fr, lam = frontier(opt, 4, B, 10, 10.0)
+    assert len(fr) == 10 and (fr[fr.attainable].slack.abs() < 1e-9).all()
+    assert lambda_exact(opt, 4, B, g_min) is not None and g_min <= g_max
+
+
+def test_candidates_are_distinct_and_spread():
+    opt, B = _opt(8)
+    fr, lam = frontier(opt, 8, B, 10, 10.0)
+    cands, pool = candidates(opt, 8, B, 1.2 * fr.eps.min(), fr.eps.tolist(), lam, 12, 40, 160)
+    assert len(cands) == 12 and len({c["signature"] for c in cands}) == 12 and pool >= 12
+    best = solve_allocation(opt, 8, B, 1.2 * fr.eps.min(), lam)
+    assert cands[0]["signature"] == signature(best["rows"])         # la seleccion parte de la optima

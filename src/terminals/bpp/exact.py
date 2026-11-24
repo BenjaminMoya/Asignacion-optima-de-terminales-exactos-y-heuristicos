@@ -1,11 +1,11 @@
 """Terminales exactos de BPP: CP-SAT (warm start) y sub-MIP en HiGHS sobre los m contenedores mas vacios."""
 from __future__ import annotations
 
-import time
 
 from ortools.sat.python import cp_model
 
 from src.core.base_terminal import BaseTerminal
+from src.core.timing import clock
 from src.terminals.bpp.heuristics import _load, _start
 
 
@@ -48,7 +48,7 @@ class BPPCPSat(BaseTerminal):
                 md.AddHint(x[i, k], int(i in b))
             md.AddHint(y[k], 1)
         s = cp_model.CpSolver()
-        s.parameters.max_time_in_seconds = max(0.01, limit - (time.process_time() - t0) - 0.05)
+        s.parameters.max_time_in_seconds = self.solver_time(t0, limit)
         s.parameters.num_workers = 1
         s.parameters.random_seed = seed
         st = s.Solve(md)
@@ -80,7 +80,7 @@ class BPPSubMIP(BaseTerminal):
         h.setOptionValue("output_flag", False)
         h.setOptionValue("threads", 1)
         h.setOptionValue("random_seed", seed)
-        h.setOptionValue("time_limit", float(max(0.01, limit - (time.process_time() - t0) - 0.05)))
+        h.setOptionValue("time_limit", float(self.solver_time(t0, limit)))
         inf = highspy.kHighsInf
         pos = {i: q for q, i in enumerate(items)}
 

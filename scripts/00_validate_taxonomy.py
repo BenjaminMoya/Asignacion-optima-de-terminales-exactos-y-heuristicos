@@ -4,9 +4,10 @@ import sys
 import pandas as pd
 import yaml
 
-import _common
+import pathlib
 
-R = _common.ROOT
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from src.config import ROOT as R  # noqa: E402
 tax = yaml.safe_load((R / "config/taxonomy.yaml").read_text(encoding="utf8"))
 df = pd.read_csv(R / "data/literature/matriz_literatura.csv")
 axes = list(tax["ejes"])
@@ -20,5 +21,5 @@ if len(df):
     for a, x in zip(axes, ax):
         df[a].value_counts().reindex(tax["ejes"][a]).fillna(0).plot.barh(ax=x, color="#0072B2", title=a)
     plt.tight_layout(); (R / "results/figures").mkdir(parents=True, exist_ok=True)
-    plt.savefig(R / "results/figures/fig0_taxonomia_literatura.png", dpi=150)
+    plt.savefig(R / "results/figures/fig0_taxonomia_literatura.png", dpi=150)  # OE1, fuera del pipeline experimental
 sys.exit(0 if len(df) >= tax["meta_minima"] and not bad else 1)

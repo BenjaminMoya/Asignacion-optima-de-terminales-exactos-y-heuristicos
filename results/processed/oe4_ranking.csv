@@ -1,4 +1,0 @@
-tree,rank_race,step_eliminated,mean_cost,rank_full,cost_full,gap_full,domain
-bpp-cand00,1,-1,0.15225312500000002,1.0,0.17579999999999998,0.7480038682500028,bpp
-pfsp-cand01,1,-1,1.095,1.0,1.095,0.7257099846306836,pfsp
-pfsp-cand00,2,4,8.2352125,2.0,1.140625,0.6623034050144586,pfsp

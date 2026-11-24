@@ -54,3 +54,6 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 .pytest_tmp/
+
+# Salidas generadas (V9c): todo lo producido por run.py vive en results/
+results/

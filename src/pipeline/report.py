@@ -1,0 +1,130 @@
+"""Etapa report: figuras, compuertas de suavidad de las curvas, REPORT.md y summary.json (plan F6 y F7).
+
+Se puede regenerar en cualquier momento con `python run.py --report-only`: solo lee results/<perfil>/.
+"""
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+
+from src.analysis import plots
+from src.pipeline.core import Ctx
+
+
+def _read(ctx, *parts, **kw):
+    p = ctx.cfg.out.joinpath(*parts)
+    if not p.exists():
+        return None
+    return pd.read_csv(p, **kw) if p.suffix == ".csv" else pd.read_parquet(p) if p.suffix == ".parquet" else json.loads(p.read_text(encoding="utf8"))
+
+
+def _md(df: pd.DataFrame, nd: int = 3) -> str:
+    return df.round(nd).to_markdown(index=False) if df is not None and len(df) else "(sin datos)"
+
+
+def run(ctx: Ctx) -> None:
+    out, cv = ctx.cfg.out / "figures", ctx.cfg["curves"]
+    o5 = ctx.cfg["oe5"]
+    figs, qual, md = {}, {}, []
+    env = ctx.env()
+    doms = ("bpp", "pfsp")
+    # --- figuras
+    cells = _read(ctx, "profile", "cells.csv")
+    if cells is not None:
+        figs["F01"] = plots.fig_profiles(cells, out)
+        figs["F02"] = plots.fig_censoring(cells, ctx.cfg["censoring"]["target"], out)
+        figs["F03"] = plots.fig_confusion(pd.read_csv(ctx.cfg.out / "profile" / "confusion.csv", index_col=[0, 1]), out)
+        pc = _read(ctx, "profile", "precision_curve.csv")
+        figs["C4"], q = plots.c4_precision(pc, ctx.cfg["profiling"]["precision_halfwidth_max"], cv, out)
+        qual |= q
+    fronts = {d: _read(ctx, "allocate", f"frontier_{d}.csv") for d in doms}
+    if all(f is not None for f in fronts.values()):
+        figs["F04"] = plots.fig_pareto(fronts, out)
+        figs["C5"], q = plots.c5_solver({d: _read(ctx, "allocate", f"solver_trace_{d}.csv") for d in doms},
+                                        {d: _read(ctx, "allocate", f"solver_runs_{d}.csv") for d in doms}, cv, out)
+        qual |= q
+    cals = {d: _read(ctx, "oe4", f"calibration_{d}.csv") for d in doms}
+    if all(c is not None for c in cals.values()):
+        figs["F05"] = plots.fig_calibration(cals, out)
+        figs["F06"] = plots.fig_surrogate(pd.concat([_read(ctx, "oe4", f"surrogate_trees_{d}.csv") for d in doms]), out)
+    h1t = {d: _read(ctx, "oe5", f"h1_tests_{d}.csv") for d in doms}
+    if all(t is not None for t in h1t.values()):
+        figs["F07"] = plots.fig_h1({d: _read(ctx, "oe5", f"h1_blocks_{d}.csv") for d in doms}, h1t, o5["delta_pp"], out)
+        designs = {d: _read(ctx, "oe5", f"h2_design_{d}.csv") for d in doms}
+        figs["F08"] = plots.fig_h2(designs, o5["savings_threshold"], o5["delta_pp"], out)
+        curves = {d: _read(ctx, "oe5", f"h2_curves_{d}.csv") for d in doms}
+        figs["C1"], q = plots.c1_design(curves, cv, out)
+        qual |= q
+        figs["C2"], q = plots.c2_racing(curves, cv, out)
+        qual |= q
+        gp = {d: _read(ctx, "oe5", f"gp_log_{d}.csv") for d in doms}
+        refl = {}
+        for d in doms:
+            m = _read(ctx, "oe5", f"h1_means_{d}.csv")
+            if m is not None:
+                m = m.set_index("group")
+                refl[d] = [(f"{g} en prueba", float(m.loc[g, "par"]), plots.STRAT[g]) for g in ("optima",) if g in m.index]
+        figs["C1b"], q = plots.c1b_gp(gp, refl, cv, out)
+        qual |= q
+        anyt = {d: pd.read_json(ctx.cfg.out / "oe5" / f"anytime_{d}.json") for d in doms}
+        figs["C3"], q = plots.c3_anytime(anyt, cv, out)
+        qual |= q
+    for k, v in qual.items():
+        if k.startswith(("C1_", "C1b", "C2", "C3", "C4")):
+            ctx.gate("report", f"suavidad_{k}", v["ok"], f"{v['n_distinct']} valores distintos; salto maximo {v['max_step_frac']:.1%} del rango")
+    # --- informe
+    g = ctx.gates()
+    md += [f"# Informe de experimentacion (perfil `{ctx.cfg.profile}`, configuracion `{ctx.cfg.hash[:10]}`)", ""]
+    if ctx.cfg.profile == "quick":
+        md += ["> **Perfil de humo: estos resultados NO son experimentales.** Solo validan que el flujo corre de punta a punta.", ""]
+    md += ["> **Contrastes exploratorios.** La particion de prueba ya se observo en una corrida preliminar (V9c 3.3); "
+           "los p-valores se informan sin caracter confirmatorio.", "",
+           f"Reloj: modo `{env['clock_mode']}` (desviacion maxima de calibracion {env['calibration_worst_dev']:.2%}); "
+           f"b_min = {1e3 * env['b_min']:.1f} ms; {len(env['theta'])} niveles de presupuesto; commit `{env['versions'].get('git_commit', '?')[:10]}`.", "",
+           "## Compuertas de aceptacion", "",
+           pd.DataFrame([dict(etapa=x["stage"], compuerta=x["name"], estado={True: "cumplida", False: "NO cumplida", None: "informativa"}[x["ok"]],
+                              detalle=x["detail"]) for x in g.values()]).to_markdown(index=False), ""]
+    bks = [_read(ctx, "bks", f"bks_{d}.csv") for d in doms]
+    if all(b is not None for b in bks):
+        md += ["## Referencias del gap", "", pd.concat([b.assign(domain=d) for b, d in zip(bks, doms)]).groupby("domain").agg(
+            instancias=("name", "size"), probadas=("proved", "sum")).reset_index().to_markdown(index=False), ""]
+    if cells is not None:
+        imp = cells[cells.role == "improver"]
+        md += ["## Perfilado (entrenamiento)", "", _md(imp.groupby(["domain", "state_in"]).agg(
+            celdas=("n", "size"), kappa=("kappa", "mean"), e_trans_pp=("e_trans", "mean"), exito=("success_rate", "mean"),
+            censura=("censored_rate", "mean"), precision_ok=("ok_precision", "mean")).reset_index()), "",
+            f"![F01](figures/{figs['F01']})", f"![F02](figures/{figs['F02']})", f"![F03](figures/{figs['F03']})",
+            f"![C4](figures/{figs['C4']})", ""]
+    for d in doms:
+        a = _read(ctx, "allocate", f"allocation_{d}.json")
+        if a:
+            opt = " | ".join(f"{t}@{b:g}" for t, b in a["optimal"]["signature"])
+            md += [f"## Asignacion: {d.upper()}", "", f"Arbol de {a['L']} hojas, B = {a['B']} s, lambda = {a['lam']:.4g}, "
+                   f"epsilon principal = {100 * a['eps_main']:.3f} %. Asignacion optima: `{opt}` (CPU predicha "
+                   f"{a['optimal']['cpu_pred']:.3f} s, gap predicho {100 * a['optimal']['gap_pred']:.3f} %).", "",
+                   _md(_read(ctx, "allocate", f"frontier_{d}.csv")[["eps", "cpu_pred", "gap_final", "slack", "signature"]]), ""]
+    if "F04" in figs:
+        md += [f"![F04](figures/{figs['F04']})", f"![C5](figures/{figs['C5']})", ""]
+    if "F05" in figs:
+        md += ["## OE4: racing + capping (validacion)", "", _md(pd.concat([c.assign(domain=d) for d, c in cals.items()])), "",
+               "Validacion predictiva del sustituto:", "", _md(_read(ctx, "oe4", "surrogate_summary.csv")), "",
+               f"![F05](figures/{figs['F05']})", f"![F06](figures/{figs['F06']})", ""]
+    if "F07" in figs:
+        md += ["## OE5: H1 (asignacion, prueba)", ""]
+        for d in doms:
+            t = h1t[d]
+            cols = [c for c in ["alt", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "rank_biserial", "p_cost", "p_cost_wilcoxon",
+                                "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j", "p_holm", "conclusion", "note"] if c in t]
+            md += [f"### {d.upper()}", "", _md(t[cols], 4), "", "Potencia (validacion):", "", _md(_read(ctx, "oe5", f"power_{d}.csv")), "",
+                   "Medias por estrategia (PAR en s, gap en %, CPU en s):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), ""]
+        md += [f"![F07](figures/{figs['F07']})", f"![C3](figures/{figs['C3']})", "", "## OE5: H2 (evaluacion)", "",
+               _md(pd.concat([_read(ctx, "oe5", f"h2_tests_{d}.csv") for d in doms]), 4), "",
+               f"![F08](figures/{figs['F08']})", f"![C1](figures/{figs['C1']})", f"![C1b](figures/{figs['C1b']})",
+               f"![C2](figures/{figs['C2']})", "", "## Descriptivo de la posicion (sin inferencia)", ""]
+        md += [_md(pd.concat([_read(ctx, "oe5", f"position_{d}.csv") for d in doms]))]
+    (ctx.cfg.out / "REPORT.md").write_text("\n".join(md), encoding="utf8")
+    summary = dict(profile=ctx.cfg.profile, config_hash=ctx.cfg.hash, env=dict(clock=env["clock_mode"], b_min=env["b_min"]),
+                   gates=g, curves=qual, oe5=_read(ctx, "oe5", "summary.json"), figures=figs)
+    (ctx.cfg.out / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf8")
+    ctx.log(f"informe en {ctx.cfg.out / 'REPORT.md'}")

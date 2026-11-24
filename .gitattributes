@@ -1,0 +1,2 @@
+# Los archivos oficiales se versionan byte a byte: sus SHA-256 forman parte del registro de reproducibilidad.
+official_instances/** -text

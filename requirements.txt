@@ -1,29 +1,13 @@
-# Entorno numérico y manipulación de datos
-numpy>=1.26.0
-pandas>=2.2.0
-pyarrow>=15.0.0
-pyyaml>=6.0.1
-
-# Optimización y Solvers Libres
-ortools>=9.9.3963
-highspy>=1.7.0
-
-# Programación Genética y Metaheurísticas
-deap>=1.4.1
-networkx>=3.2.0
-
-# Análisis Estadístico y Pruebas de Hipótesis
-scipy>=1.12.0
-statsmodels>=0.14.0
-scikit-posthocs>=0.8.0
-pingouin>=0.5.4
-
-# Paralelismo y Utilidades
-joblib>=1.3.2
-tqdm>=4.66.0
-pytest>=8.0.0
-
-# Visualización Científica
-matplotlib>=3.8.0
-seaborn>=0.13.0
-tabulate
+# Versiones exactas del entorno de la experimentacion (Python 3.12.4, Windows 11). Ver results/<perfil>/env.json.
+numpy==2.1.3
+pandas==2.3.0
+pyarrow==26.0.1        # tablas Parquet
+PyYAML==6.0.2          # config/experiment.yaml
+ortools==9.15.6755     # CP-SAT: modelo de asignacion, terminales exactos y referencias de BPP
+highspy==1.15.1        # sub-MIP de BPP
+scipy==1.15.3          # pruebas estadisticas y relajacion lineal (penalizacion exacta)
+matplotlib==3.10.3
+psutil==7.2.2          # afinidad de nucleos y prioridad de los procesos
+pypdf==7.1.1           # verificacion cruzada con el informe de Brunner (PFSP)
+tabulate==0.10.0       # tablas Markdown del informe
+pytest==9.1.1
