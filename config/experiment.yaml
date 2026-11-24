@@ -102,11 +102,11 @@ curves:
 
 # Perfil de humo: valida el flujo completo en minutos. Sus resultados NO son experimentales.
 quick:
-  profiling: {seeds: 3, instances_per_class: 1}
-  budgets: {levels: 5}
-  censoring: {pilot: {seeds: 1, instances_per_class: 1, budgets_idx: [0, 2, 4]}}
+  profiling: {seeds: 5, instances_per_class: 3}
+  budgets: {levels: 7}
+  censoring: {pilot: {seeds: 2, instances_per_class: 2, budgets_idx: [0, 3, 6]}}
   bks: {bpp_cap_s: 20, bpp_global_budget_h: 0.05}
-  model: {depths_verify: [2, 3], n_candidates: 6, solver_seeds: 3, kbest: 50, kbest_max: 200}
-  oe4: {exec_seeds: 2, design_seeds: 5, t_first: [2, 3], instances_per_class: 3}
-  oe5: {instances_per_class: 2, seeds: 3, perm_mc: 2000, bca_boot: 1000, power_sims: 200, gp: {pop: 4, gens: 2, seeds: 3, fitness_instances: 2}}
-  curves: {min_replicas: 3}
+  model: {depths_verify: [2, 3], n_candidates: 10, solver_seeds: 5, kbest: 60, kbest_max: 240}
+  oe4: {exec_seeds: 3, design_seeds: 10, t_first: [3, 5], instances_per_class: 5}
+  oe5: {instances_per_class: 5, seeds: 5, perm_mc: 5000, bca_boot: 2000, power_sims: 300, gp: {pop: 5, gens: 3, seeds: 5, fitness_instances: 3}}
+  curves: {min_replicas: 5}

@@ -28,7 +28,7 @@ def pfsp_head(klass: str, n: int, m: int | None = None, idx: int = 0) -> PFSPIns
 def synthetic_cells(seed: int = 0, budgets=(0.05, 0.1, 0.25, 0.5)) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Celdas de perfilado sinteticas con cadena de estados s1..s4 (terminales reales de BPP) y su gap por estado."""
     r, rows = np.random.default_rng(seed), []
-    base = dict(domain="bpp", klass="u120", partition="train", overrun_rate=0.0)
+    base = dict(domain="bpp", klass="t120", partition="train", overrun_rate=0.0)
     for t in ("FFD", "BFD"):
         rows.append(dict(base, terminal=t, kind="H", role="builder", budget=0.0, state_in=0, tau=int(r.integers(1, 3)),
                          c_cpu=0.01, g_bar=float(r.uniform(4, 9))))
@@ -39,5 +39,5 @@ def synthetic_cells(seed: int = 0, budgets=(0.05, 0.1, 0.25, 0.5)) -> tuple[pd.D
                 g = 0.0 if so == 4 else float(max(0.05, 6 - 1.5 * so - b + r.normal(0, .2)))
                 rows.append(dict(base, terminal=t, kind=k, role="improver", budget=b, state_in=s, tau=so,
                                  c_cpu=b * float(r.uniform(.5, 1)), g_bar=g))
-    sg = pd.DataFrame(dict(domain="bpp", klass="u120", state=[1, 2, 3], g_state=[10.0, 3.0, 0.5]))
+    sg = pd.DataFrame(dict(domain="bpp", klass="t120", state=[1, 2, 3], g_state=[10.0, 3.0, 0.5]))
     return pd.DataFrame(rows), sg

@@ -79,7 +79,7 @@ def test_random_assignments_respect_budget_and_predict_tree_composes_cells():
 
 
 def test_tree_execution_reports_per_leaf_progress():
-    inst = bpp_head("u120", 40)
+    inst = bpp_head("t120", 40)
     t = balanced_tree("FFD", [("SwapLS", 0.05), ("LNS", 0.05)])
     sol, cost, cpu, n, capped, cum, costs = run_tree_capped(t, inst, 0)
     assert inst.is_feasible(sol) and n == 3 and len(cum) == len(costs) == 3 and costs == sorted(costs, reverse=True)

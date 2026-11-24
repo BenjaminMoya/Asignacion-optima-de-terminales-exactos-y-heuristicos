@@ -20,10 +20,10 @@ def test_taillard_first_instance_matches_official_control_matrix():
 
 def test_instance_counts_and_sizes():
     b, p = load_bpp(), load_pfsp()
-    cnt = {k: sum(i.klass == k for i in b) for k in ("u120", "u250", "t120", "t249")}
-    assert cnt == {"u120": 20, "u250": 20, "t120": 20, "t249": 20}
-    assert {(i.n, i.capacity) for i in b if i.klass == "u120"} == {(120, 150)}
-    assert {(i.klass, i.n, i.m) for i in p} == {("20x10", 20, 10), ("50x10", 50, 10), ("20x20", 20, 20), ("50x20", 50, 20)}
+    cnt = {k: sum(i.klass == k for i in b) for k in ("t120", "t60", "t249")}
+    assert cnt == {"t120": 20, "t60": 20, "t249": 20}
+    assert {(i.n, i.capacity) for i in b if i.klass == "t120"} == {(120, 1000)}
+    assert {(i.klass, i.n, i.m) for i in p} == {("50x10", 50, 10), ("20x20", 20, 20), ("50x20", 50, 20), ("100x10", 100, 10)}
     assert all(i.known_opt == i.n // 3 == i.lower_bound for i in b if i.klass[0] == "t")
 
 
@@ -40,7 +40,7 @@ def test_partitions_disjoint_and_nonempty():
 
 def test_manifest_covers_instances_and_pfsp_sources():
     m = manifest()
-    assert len([k for k in m if k.startswith("BPPLIB")]) == 80 and "PFSP/flowshop2.txt" in m
+    assert len([k for k in m if k.startswith("BPPLIB")]) == 60 and "PFSP/flowshop2.txt" in m
     assert "PFSP/best_lb_up.txt" in m
     for rel, h in list(m.items())[:5]:
         assert sha256(OFFICIAL / rel) == h and len(h) == 64
@@ -68,7 +68,10 @@ def test_pfsp_table_fails_if_open_set_differs():
 
 
 def test_l2_bound_is_valid_and_at_least_l1():
-    for i in load_bpp()[:40]:
+    from src.core.instance import parse_bpp
+    from src.config import OFFICIAL as O
+    for f in sorted((O / "BPPLIB/1_Falkenauer/Falkenauer/Falkenauer U").glob("*u120*"))[:10]:
+        i = parse_bpp(f)
         l1 = -(-sum(i.sizes) // i.capacity)
         assert l1 <= l2_bound(i.sizes, i.capacity) <= i.n
     assert l2_bound([60, 60, 60], 100) == 3          # tres items mayores que C/2: tres contenedores

@@ -33,7 +33,7 @@ def test_validator_rejects_ill_typed():
     assert is_valid(Node("SEQ", [leaf("FFD"), Node("REPEAT_UNTIL", [leaf("LNS")], reps=2)]), "bpp")
 
 
-@pytest.mark.parametrize("dom,inst", [("bpp", bpp_head("u120", 40)), ("pfsp", pfsp_head("20x10", 10, 5))])
+@pytest.mark.parametrize("dom,inst", [("bpp", bpp_head("t120", 40)), ("pfsp", pfsp_head("50x10", 10, 5))])
 def test_executed_trees_give_feasible_solutions(dom, inst):
     rng = random.Random(4)
     for _ in range(15):

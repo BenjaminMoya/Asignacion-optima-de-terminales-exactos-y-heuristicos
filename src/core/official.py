@@ -1,9 +1,11 @@
 """Instancias OFICIALES (V9c, sec. 5.3 y Anexo A). No se genera ni se reutiliza ningun otro dato.
 
-- BPP: BPPLIB / Falkenauer (.txt). U: n=120 (entrenamiento), n=250 (validacion); T (tripletas): n=120 y 249 (prueba).
+- BPP: BPPLIB / Falkenauer, solo tripletas (Falkenauer_T, optimo conocido n/3): t120 (entrenamiento), t60 (validacion)
+  y t249 (prueba). Misma estructura y dificultad entre particiones (cambio de V9c 5.3: la clase U de V8 era tan facil que
+  la asignacion aprendida no transferia a las tripletas).
 - PFSP: Taillard (1993). `flowshop2.txt` publica las semillas de tiempos; la matriz se regenera con el generador oficial
-  (verificado contra la matriz de control del propio archivo). ta011-020 = 20x10 (entrenamiento), ta041-050 = 50x10
-  (validacion), ta021-030 = 20x20 y ta051-060 = 50x20 (prueba).
+  (verificado contra la matriz de control del propio archivo). ta041-050 = 50x10 (entrenamiento), ta021-030 = 20x20
+  (validacion), ta051-060 = 50x20 y ta071-080 = 100x10 (prueba).
 - Referencias del gap: solo las de la etapa `bks` de la corrida vigente (`results/<perfil>/bks/`), ver `src/core/bks.py`.
 """
 from __future__ import annotations
@@ -22,14 +24,13 @@ __all__ = ["OFFICIAL", "BPP_CLASSES", "PFSP_CLASSES", "PARTITION", "sha256", "ta
 
 FALK = OFFICIAL / "BPPLIB/1_Falkenauer/Falkenauer"
 BPP_CLASSES = {  # clase -> (carpeta, prefijo, particion)
-    "u120": (FALK / "Falkenauer U", "Falkenauer_u120_", "train"),
-    "u250": (FALK / "Falkenauer U", "Falkenauer_u250_", "val"),
-    "t120": (FALK / "Falkenauer_T", "Falkenauer_t120_", "test"),
+    "t120": (FALK / "Falkenauer_T", "Falkenauer_t120_", "train"),
+    "t60": (FALK / "Falkenauer_T", "Falkenauer_t60_", "val"),
     "t249": (FALK / "Falkenauer_T", "Falkenauer_t249_", "test"),
 }
 PFSP_FILE = OFFICIAL / "PFSP/flowshop2.txt"
-PFSP_CLASSES = {"20x10": (range(11, 21), "train"), "50x10": (range(41, 51), "val"),
-                "20x20": (range(21, 31), "test"), "50x20": (range(51, 61), "test")}
+PFSP_CLASSES = {"50x10": (range(41, 51), "train"), "20x20": (range(21, 31), "val"),
+                "50x20": (range(51, 61), "test"), "100x10": (range(71, 81), "test")}
 PARTITION = {"bpp": {k: v[2] for k, v in BPP_CLASSES.items()},
              "pfsp": {k: v[1] for k, v in PFSP_CLASSES.items()}}
 EXTRA_FILES = ("PFSP/best_lb_up.txt", "PFSP/20261004 Better solutions PFSP v12.pdf")

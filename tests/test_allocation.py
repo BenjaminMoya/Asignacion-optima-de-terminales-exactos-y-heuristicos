@@ -39,7 +39,7 @@ def test_cells_tau_kappa_isotonic_and_confusion():
     rows = []
     for b, cost in ((0.1, 106), (0.2, 103), (0.3, 104), (0.4, 101)):
         for seed in range(4):
-            rows.append(dict(domain="bpp", klass="u120", partition="train", instance="i", terminal="SwapLS", kind="H", role="improver",
+            rows.append(dict(domain="bpp", klass="t120", partition="train", instance="i", terminal="SwapLS", kind="H", role="improver",
                              budget=b, state_in=1, seed=seed, cost=cost + (seed % 2), cpu_time=b, timeout=False, overrun=False,
                              ref=100.0, gap_in=10.0))
     cells, conf, _ = build_cells(pd.DataFrame(rows))

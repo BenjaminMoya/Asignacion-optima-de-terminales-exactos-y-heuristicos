@@ -4,8 +4,8 @@ from fixtures import bpp_head, bpp_official, pfsp_head
 from src.core.instance import gen_taillard, parse_bpp, parse_pfsp
 from src.terminals import all_terminals, make_terminal, terminal_names
 
-BPP = [bpp_head("u120", 60), bpp_head("t120", 45)]
-PFSP = [pfsp_head("20x10", 12, 5), pfsp_head("20x10", 20, 10, idx=1)]
+BPP = [bpp_head("t120", 60), bpp_head("t120", 45)]
+PFSP = [pfsp_head("50x10", 12, 5), pfsp_head("50x10", 20, 10, idx=1)]
 CASES = [("bpp", i) for i in BPP] + [("pfsp", i) for i in PFSP]
 
 
@@ -84,7 +84,7 @@ def _opt_bins(sizes, cap):
 
 
 def test_exact_matches_independent_optimum_small():
-    inst = bpp_head("u120", 12)
+    inst = bpp_head("t120", 12)
     from src.terminals.bpp.exact import BPPCPSat
     r = BPPCPSat(m=None).execute(inst, [[i] for i in range(inst.n)], 5, 0)
     assert r.cost == _opt_bins(inst.sizes, inst.capacity)
@@ -93,7 +93,7 @@ def test_exact_matches_independent_optimum_small():
 def test_pfsp_neh_beats_palmer_on_average_and_lb_valid():
     wins = 0
     for s in range(5):
-        i = pfsp_head("20x10", 20, 10, idx=s)
+        i = pfsp_head("50x10", 20, 10, idx=s)
         neh = make_terminal("pfsp", "NEH").execute(i).cost
         assert neh >= i.lower_bound
         wins += neh <= make_terminal("pfsp", "Palmer").execute(i).cost
@@ -101,7 +101,7 @@ def test_pfsp_neh_beats_palmer_on_average_and_lb_valid():
 
 
 def test_pfsp_bnb_window_optimal_on_window():
-    i = pfsp_head("20x10", 8, 4)
+    i = pfsp_head("50x10", 8, 4)
     seq = list(range(8))
     r = make_terminal("pfsp", "BnB_Window", window=8).execute(i, seq, 10, 0)
     import itertools

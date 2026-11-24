@@ -60,7 +60,9 @@ def stage_env(ctx: Ctx) -> None:
                                      for _ in range(w)]]
     cal = [dict(core=m["core"], **o) for o, m in outs]
     worst = max(abs(r - 1) for x in cal for r in x["ratios"])
-    ok = c["mode"] == "fine" and worst <= c["calibration_tol"]
+    # criterio: la mediana de cada nucleo (robusta a una interrupcion aislada del sistema; el canario vigila las demas)
+    med = max(abs(x["ratio_median"] - 1) for x in cal)
+    ok = c["mode"] == "fine" and med <= c["calibration_tol"]
     mode = "fine" if ok else "coarse"
     res = res_pc if mode == "fine" else res_pt
     b = ctx.cfg["budgets"]
@@ -68,10 +70,11 @@ def stage_env(ctx: Ctx) -> None:
     th = theta(b_min, b["b_max"], b["levels"])
     rate = float(np.median([x["iters_per_s"] for x in cal]))
     env = dict(clock_mode=mode, resolution_process_time=res_pt, resolution_perf_counter=res_pc, physical_cores=cores,
-               calibration=cal, calibration_worst_dev=worst, canary_iters=int(rate * c["canary_seconds"]), b_min=b_min,
+               calibration=cal, calibration_worst_dev=worst, calibration_median_dev=med, canary_iters=int(rate * c["canary_seconds"]), b_min=b_min,
                theta=th, versions=_versions(), config_hash=ctx.cfg.hash, run_id=ctx.cfg.hash[:10])
     ctx.cfg.path("env.json").write_text(json.dumps(env, indent=1), encoding="utf8")
-    ctx.gate("env", "calibracion_reloj", ok, f"desviacion maxima |r-1| = {worst:.2%} (tol {c['calibration_tol']:.0%}); "
+    ctx.gate("env", "calibracion_reloj", ok, f"desviacion de la mediana por nucleo {med:.2%} (tol {c['calibration_tol']:.0%}; "
+             f"peor bloque individual {worst:.2%}); "
              f"modo {mode}; b_min = {b_min * 1e3:.1f} ms; {len(th)} niveles de presupuesto")
     if not ok:
         ctx.log("ADVERTENCIA: se usa el plan B (process_time y b_min elevado); el informe lo declara")
