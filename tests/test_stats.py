@@ -43,7 +43,8 @@ def _blocks(effect=1.0, n=20):
     for i in range(n):
         base = rng.uniform(1, 3)
         for g, d in (("optima", 0), ("uniforme", effect), ("aleatoria", effect), ("todo_exacto", 2 * effect), ("todo_heuristico", 0)):
-            rows.append(dict(instance=f"i{i}", group=g, par=base + d + rng.normal(0, .1), gap=.1 + rng.normal(0, .05), cpu=1.0))
+            c = base + d + rng.normal(0, .1)
+            rows.append(dict(instance=f"i{i}", group=g, cpu=c, par=c, pint=1.0 + d, gap=.1 + rng.normal(0, .05)))
     return pd.DataFrame(rows)
 
 

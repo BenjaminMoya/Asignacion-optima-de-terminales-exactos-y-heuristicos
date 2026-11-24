@@ -7,7 +7,7 @@ import pandas as pd
 from src.allocation.cp_model import options
 from src.evaluation.population import balanced_tree, predict_tree, random_assignments, strategies, tree_from_rows
 from src.evaluation.racing import RaceEvaluator, ReplayOracle, full_ranking, replicate
-from src.evaluation.runner import par_cost
+from src.evaluation.runner import integral_time_to, par_cost, primal_integral
 from src.generator.tree import Node, is_valid, run_tree_capped
 from tests.fixtures import bpp_head, synthetic_cells
 
@@ -18,21 +18,26 @@ def _matrix(n_trees=8, n_inst=10, seeds=3, seed=0):
     for k in range(n_trees):
         for i in range(n_inst):
             for s in range(seeds):
-                rows.append(dict(tree=f"t{k}", instance=f"i{i}", seed=s, cpu=0.2 + 0.1 * k + rng.uniform(0, .05),
-                                 gap=0.5 if k < n_trees // 2 else 2.0 + rng.uniform(0, 1)))
+                cpu = 0.2 + 0.1 * k + rng.uniform(0, .05)
+                gap = 0.5 + 0.3 * k + rng.uniform(0, .1)
+                rows.append(dict(tree=f"t{k}", instance=f"i{i}", seed=s, cpu=cpu, gap=gap, cum=[0.01, cpu], gaps=[10.0, gap]))
     return pd.DataFrame(rows)
 
 
-def test_par_cost():
+def test_par_cost_and_primal_integral():
     assert par_cost(0.3, 0.5, 2.0, 1.0, 10) == 0.3 and par_cost(0.3, 1.5, 2.0, 1.0, 10) == 20.0
+    # 100 % hasta 0,1 s; 10 % hasta 0,5 s; 2 % hasta B = 1 s  ->  (10 + 4 + 1) / 1 = 15
+    assert abs(primal_integral([0.1, 0.5], [10.0, 2.0], 1.0) - 15.0) < 1e-12
+    assert abs(primal_integral([0.1, 0.5], [10.0, 2.0], 1.0, upto=0.3) - 12.0) < 1e-12      # cota inferior parcial
+    assert abs(integral_time_to([0.1, 0.5], [10.0, 2.0], 1.0, 12.0) - 0.3) < 1e-12
 
 
 def test_race_keeps_the_full_evaluation_winner_and_saves_cpu():
     gt = _matrix()
     trees = sorted(gt.tree.unique())
     pb = dict.fromkeys(trees, 2.0)
-    full = full_ranking(gt, pb, 1.0, 10)
-    out, curves = replicate(gt, trees, pb, 1.0, 10, {}, 3, 0.05, 0, 3, full)
+    full = full_ranking(gt, pb)
+    out, curves = replicate(gt, trees, pb, {}, 3, 0.05, 0, 3, full)
     assert out["winner"] == out["best_full"] == "t0" and out["regret_pp"] == 0.0
     assert out["saving"] > 0.3 and 0 <= out["topk"] <= 1 and out["topk_chance"] == 3 / 8
     assert set(curves.method) == {"racing", "completa"} and (np.diff(curves[curves.method == "racing"].cpu) >= 0).all()
@@ -42,7 +47,7 @@ def test_capping_alone_never_loses_the_winner():
     gt = _matrix(seed=2)
     trees = sorted(gt.tree.unique())
     pb = dict.fromkeys(trees, 2.0)
-    res = RaceEvaluator(ReplayOracle(gt, pb, 1.0, 10), trees, sorted(gt.instance.unique()), range(3), 3, .05, capping=True,
+    res = RaceEvaluator(ReplayOracle(gt, pb), trees, sorted(gt.instance.unique()), range(3), 3, .05, capping=True,
                         racing=False).run()
     assert res.winner == "t0" and res.n_capped > 0
 

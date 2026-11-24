@@ -172,7 +172,7 @@ def fig_surrogate(sur: pd.DataFrame, out: Path) -> str:
 def fig_h1(blocks: dict, tests: dict, delta: float, out: Path) -> str:
     fig, axes = plt.subplots(2, len(blocks), figsize=(6 * len(blocks), 7), squeeze=False)
     for c, (dom, b) in enumerate(blocks.items()):
-        w = b.pivot(index="instance", columns="group", values="par")
+        w = b.pivot(index="instance", columns="group", values="cpu")
         wg = b.pivot(index="instance", columns="group", values="gap")
         t = tests[dom].set_index("alt")
         ax = axes[0][c]
@@ -189,7 +189,7 @@ def fig_h1(blocks: dict, tests: dict, delta: float, out: Path) -> str:
                 ax.text(k, 0, "coincide", fontsize=7, ha="center", color=C["grey"])
         ax.axhline(0, color="k", lw=.8)
         ax.set_xticks(range(4), ["uniforme", "aleatoria", "todo exacto", "todo heur."])
-        ax.set_ylabel("D_j = C_j - C_optima (PAR, s)")
+        ax.set_ylabel("D_j = C_j - C_optima (CPU consumido, s)")
         ax.set_title(f"{dom.upper()}: costo (diferencias por instancia; rombo = media e IC BCa)")
         ax = axes[1][c]
         for k, j in enumerate(["uniforme", "aleatoria", "todo_exacto", "todo_heuristico"]):
@@ -262,7 +262,7 @@ def c1b_gp(gp: dict, refs: dict, cfg: dict, out: Path) -> tuple[str, dict]:
             ax.axhline(v, color=col, ls="--", lw=1, label=lab)
         ax.set_xscale("log")
         ax.set_xlabel("CPU de diseno acumulado de GP (s, log)")
-        ax.set_ylabel("mejor costo PAR medio hallado (s)")
+        ax.set_ylabel("mejor integral primal media hallada (gap medio, %)")
         ax.set_title(dom.upper())
         ax.legend(fontsize=7)
     fig.suptitle("C1b. Linea base GP tipado libre: mejor costo frente al CPU de diseno", y=1.03)

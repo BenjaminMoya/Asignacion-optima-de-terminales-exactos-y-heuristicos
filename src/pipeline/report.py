@@ -61,10 +61,8 @@ def run(ctx: Ctx) -> None:
         gp = {d: _read(ctx, "oe5", f"gp_log_{d}.csv") for d in doms}
         refl = {}
         for d in doms:
-            m = _read(ctx, "oe5", f"h1_means_{d}.csv")
-            if m is not None:
-                m = m.set_index("group")
-                refl[d] = [(f"{g} en prueba", float(m.loc[g, "par"]), plots.STRAT[g]) for g in ("optima",) if g in m.index]
+            gr = _read(ctx, "oe5", f"gp_refs_{d}.json") or {}
+            refl[d] = [(k, v, c) for (k, v), c in zip(gr.items(), (plots.C["black"], plots.C["green"]))]
         figs["C1b"], q = plots.c1b_gp(gp, refl, cv, out)
         qual |= q
         anyt = {d: pd.read_json(ctx.cfg.out / "oe5" / f"anytime_{d}.json") for d in doms}
@@ -115,9 +113,10 @@ def run(ctx: Ctx) -> None:
         for d in doms:
             t = h1t[d]
             cols = [c for c in ["alt", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "rank_biserial", "p_cost", "p_cost_wilcoxon",
+                                "p_cost_par", "frac_par_ties", "p_cost_integral",
                                 "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j", "p_holm", "conclusion", "note"] if c in t]
             md += [f"### {d.upper()}", "", _md(t[cols], 4), "", "Potencia (validacion):", "", _md(_read(ctx, "oe5", f"power_{d}.csv")), "",
-                   "Medias por estrategia (PAR en s, gap en %, CPU en s):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), ""]
+                   "Medias por estrategia (CPU en s, gap en %, PAR en s, integral primal en %):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), ""]
         md += [f"![F07](figures/{figs['F07']})", f"![C3](figures/{figs['C3']})", "", "## OE5: H2 (evaluacion)", "",
                _md(pd.concat([_read(ctx, "oe5", f"h2_tests_{d}.csv") for d in doms]), 4), "",
                f"![F08](figures/{figs['F08']})", f"![C1](figures/{figs['C1']})", f"![C1b](figures/{figs['C1b']})",

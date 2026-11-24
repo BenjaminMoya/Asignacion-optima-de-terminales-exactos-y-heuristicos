@@ -11,8 +11,8 @@ import random
 import pandas as pd
 
 from src.allocation.cp_model import NULL, signature, solve_allocation
-from src.evaluation.runner import par_cost
-from src.generator.tree import Node, crossover, gen_tree, is_valid, leaf, mutate, run_tree
+from src.evaluation.runner import primal_integral
+from src.generator.tree import Node, crossover, gen_tree, is_valid, leaf, mutate, run_tree_capped
 
 __all__ = ["REFERENCE", "balanced_tree", "tree_from_rows", "entry", "tree_signature", "random_assignments", "strategies",
            "predict_tree", "gp_search"]
@@ -129,19 +129,19 @@ def _fit_budget(tree: Node, B: float) -> Node:
     return t
 
 
-def gp_search(domain: str, insts: list, refs: dict, B: float, tau: float, factor: float, pop: int, gens: int,
-              seed: int) -> tuple[Node, list[dict]]:
-    """GP tipado libre (sin el modelo, linea base de la practica actual): minimiza el costo PAR medio sobre instancias de
-    ENTRENAMIENTO. Torneo de 2, cruce 0,7, mutacion 0,3, elitismo 1. Devuelve (mejor arbol, registro por evaluacion con el
+def gp_search(domain: str, insts: list, refs: dict, B: float, pop: int, gens: int, seed: int) -> tuple[Node, list[dict]]:
+    """GP tipado libre (sin el modelo, linea base de la practica actual): minimiza la integral primal media (el mismo
+    criterio con que la carrera elige entre las candidatas) sobre instancias de ENTRENAMIENTO. Torneo de 2, cruce 0,7, mutacion 0,3, elitismo 1. Devuelve (mejor arbol, registro por evaluacion con el
     CPU acumulado de diseno y el mejor costo hasta el momento, para la curva C1)."""
     rng, log, state = random.Random(seed), [], dict(cpu=0.0, best=float("inf"), best_tree=None)
 
     def fitness(t: Node) -> float:
         cs = []
         for inst in insts:
-            _, cost, cpu, _ = run_tree(t, inst, seed)
+            _, _, cpu, _, _, cum, costs = run_tree_capped(t, inst, seed)
             state["cpu"] += cpu
-            cs.append(par_cost(cpu, max(0.0, (cost - refs[inst.name]) / refs[inst.name] * 100), B, tau, factor))
+            ref = refs[inst.name]
+            cs.append(primal_integral(cum, [max(0.0, (c - ref) / ref * 100) for c in costs], B))
         f = sum(cs) / len(cs)
         if f < state["best"]:
             state["best"], state["best_tree"] = f, t

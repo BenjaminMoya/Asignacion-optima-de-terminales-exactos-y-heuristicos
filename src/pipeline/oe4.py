@@ -56,7 +56,7 @@ def surrogate(pop: list[dict], gt: pd.DataFrame, opt: pd.DataFrame) -> tuple[pd.
 def run(ctx: Ctx) -> None:
     setup_terminals(ctx)
     o, cfg5 = ctx.cfg["oe4"], ctx.cfg["oe5"]
-    r, th, factor = refs(ctx), theta(ctx), ctx.cfg["par_factor"]
+    r, th = refs(ctx), theta(ctx)
     chosen, sur_rows = {}, []
     for dom in ("bpp", "pfsp"):
         alloc = load_alloc(ctx, dom)
@@ -70,10 +70,9 @@ def run(ctx: Ctx) -> None:
         gt.drop(columns=["cum", "gaps"]).to_parquet(ctx.cfg.path("oe4", f"matrix_{dom}.parquet"), index=False)
         ids = [p["id"] for p in pop if p["group"] == "candidata"]
         pb = {p["id"]: p["penalty_budget"] for p in pop}
-        tau = ctx.cfg["tau_eval"][dom]
         strata = gt[gt.tree.isin(ids)].groupby("instance").gap.mean().to_dict()     # dificultad observada de la instancia
         ctx.log(f"{dom}: calibracion de racing + capping ({o['design_seeds']} replicas por configuracion)")
-        cal, best, reps, curves, full = calibrate(gt, ids, pb, tau, factor, strata, o["t_first"], o["alpha"], o["design_seeds"],
+        cal, best, reps, curves, full = calibrate(gt, ids, pb, strata, o["t_first"], o["alpha"], o["design_seeds"],
                                                   o["top_k"], cfg5["delta_pp"], ctx.log)
         cal.assign(domain=dom).to_csv(ctx.cfg.path("oe4", f"calibration_{dom}.csv"), index=False)
         reps.assign(domain=dom).to_csv(ctx.cfg.path("oe4", f"replicates_{dom}.csv"), index=False)

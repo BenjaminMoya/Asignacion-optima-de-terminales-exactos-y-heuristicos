@@ -1,11 +1,13 @@
 """Racing y capping sobre una matriz precomputada (V9c 5.2, paso 7 y "Especificacion del racing y del capping").
 
-- Costo de una corrida de arbol: PAR (su CPU si alcanza el gap objetivo tau; si no, factor x B).
+- Costo de una corrida de arbol: integral primal normalizada (gap medio durante la ejecucion; ver runner.primal_integral).
+  Reemplaza al PAR con gap objetivo, que se saturaba (cambio acordado; CAMBIOS.md).
 - Racing: en cada etapa todos los candidatos vivos se evaluan sobre la MISMA instancia (todas sus semillas). Tras
   `t_first` instancias se elimina un candidato si una prueba t pareada unilateral de nivel `alpha` contra el mejor vigente
   rechaza que su media sea menor o igual (criterio de seleccion, sin correccion por multiplicidad [12]).
 - Capping (cota determinista [7]): una corrida se corta cuando la cota inferior de la suma de costos del candidato
-  (observados + CPU parcial de la corrida en curso) supera la suma del mejor vigente sobre las mismas instancias.
+  (costos observados + integral parcial de la corrida en curso, valida porque el gap es no negativo) supera la suma del
+  mejor vigente sobre las mismas instancias. A la corrida cortada se le asigna esa cota inferior (lo unico conocido).
 - Replica de diseno s: reordena las instancias (estratificadas por dificultad) y las semillas de ejecucion; el CPU de la
   carrera se calcula con los tiempos almacenados, y la evaluacion completa usa la misma matriz.
 Metricas principales: regret (pp de gap del elegido frente al mejor de la evaluacion completa) y coincidencia de top-k
@@ -20,27 +22,28 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from src.evaluation.runner import par_cost
+from src.evaluation.runner import integral_time_to, primal_integral
 
-__all__ = ["ReplayOracle", "RaceEvaluator", "full_ranking", "replicate", "calibrate", "stratified_order"]
+__all__ = ["ReplayOracle", "RaceEvaluator", "with_integral", "full_ranking", "replicate", "calibrate", "stratified_order"]
 
 
 class ReplayOracle:
-    """Reproduce corridas medidas: con tope `cap`, el CPU gastado es el tope y la corrida cuenta como cortada."""
+    """Reproduce corridas medidas. `run(..., cap)`: si la integral primal de la corrida supera `cap`, se corta en el instante
+    en que la integral parcial lo alcanza; el CPU gastado es ese instante y el costo es la cota inferior `cap`."""
 
-    def __init__(self, gt: pd.DataFrame, penalty_budget: dict[str, float], tau: float, factor: float):
-        self.rec = {(r.tree, r.instance, r.seed): (r.cpu, r.gap) for r in gt.itertuples()}
-        self.pb, self.tau, self.factor = penalty_budget, tau, factor
-
-    def penalty(self, tree: str) -> float:
-        return self.factor * self.pb[tree]
+    def __init__(self, gt: pd.DataFrame, penalty_budget: dict[str, float]):
+        self.pb = penalty_budget
+        self.rec = {(r.tree, r.instance, r.seed): (r.cpu, list(r.cum), list(r.gaps), primal_integral(r.cum, r.gaps, penalty_budget[r.tree]))
+                    for r in gt.itertuples()}
 
     def run(self, tree: str, inst: str, seed: int, cap: float | None):
-        cpu, gap = self.rec[tree, inst, seed]
-        capped = cap is not None and cpu >= cap
-        spent = cap if capped else cpu
-        cost = self.penalty(tree) if capped else par_cost(cpu, gap, self.pb[tree], self.tau, self.factor)
-        return cost, spent, capped
+        cpu, cum, gaps, pint = self.rec[tree, inst, seed]
+        if cap is None or pint <= cap:
+            return pint, cpu, False
+        t_cut = integral_time_to(cum, gaps, self.pb[tree], cap)
+        if t_cut >= cpu:                        # el arbol ya habia terminado: costo conocido, sin ahorro de CPU
+            return pint, cpu, False
+        return cap, t_cut, True
 
 
 @dataclass
@@ -59,20 +62,19 @@ class RaceEvaluator:
         self.t_first, self.alpha, self.capping, self.racing = t_first, alpha, capping, racing
 
     def _eval(self, t, inst, allowed, acc) -> float:
-        costs, spent = [], 0.0
+        """Media sobre semillas del costo de `t` en `inst`; `allowed` = suma de costos permitida en esta instancia."""
+        total = 0.0
         for s in self.seeds:
-            cap = None if allowed is None else allowed - spent
-            if cap is not None and cap <= 0:                    # ya supera al mejor: se corta sin ejecutar
-                costs.append(self.o.penalty(t))
+            cap = None if allowed is None else allowed - total
+            if cap is not None and cap <= 0:          # ya supera al mejor: no se ejecuta (aporta su cota inferior 0)
                 acc["capped"] += 1
                 continue
             c, sp, cp = self.o.run(t, inst, s, cap)
-            costs.append(c)
-            spent += sp
+            total += c
             acc["cpu"] += sp
             acc["n"] += 1
             acc["capped"] += int(cp)
-        return float(np.mean(costs))
+        return total / len(self.seeds)
 
     def run(self) -> RaceResult:
         alive, cost, step = list(self.trees), {t: [] for t in self.trees}, {}
@@ -103,10 +105,14 @@ class RaceEvaluator:
         return RaceResult(rk, acc["cpu"], acc["n"], acc["capped"], winner, log)
 
 
-def full_ranking(gt: pd.DataFrame, pb: dict[str, float], tau: float, factor: float) -> pd.DataFrame:
-    """Evaluacion completa: costo PAR medio, gap medio y CPU total por arbol, y su ranking."""
-    d = gt.assign(par=[par_cost(r.cpu, r.gap, pb[r.tree], tau, factor) for r in gt.itertuples()])
-    g = d.groupby("tree").agg(cost_full=("par", "mean"), gap_full=("gap", "mean"), cpu_full=("cpu", "sum")).reset_index()
+def with_integral(gt: pd.DataFrame, pb: dict[str, float]) -> pd.DataFrame:
+    return gt.assign(pint=[primal_integral(r.cum, r.gaps, pb[r.tree]) for r in gt.itertuples()])
+
+
+def full_ranking(gt: pd.DataFrame, pb: dict[str, float]) -> pd.DataFrame:
+    """Evaluacion completa: integral primal media, gap medio y CPU total por arbol, y su ranking."""
+    d = with_integral(gt, pb)
+    g = d.groupby("tree").agg(cost_full=("pint", "mean"), gap_full=("gap", "mean"), cpu_full=("cpu", "sum")).reset_index()
     g["rank_full"] = g.cost_full.rank(method="average")
     return g
 
@@ -121,17 +127,17 @@ def stratified_order(insts: list[str], strata: dict[str, float], rng: random.Ran
     return [b[j] for j in range(size) for b in blocks if j < len(b)]
 
 
-def replicate(gt: pd.DataFrame, trees: list[str], pb: dict, tau: float, factor: float, strata: dict, t_first: int,
+def replicate(gt: pd.DataFrame, trees: list[str], pb: dict, strata: dict, t_first: int,
               alpha: float, s: int, top_k: int, full: pd.DataFrame | None = None, capping: bool = True,
               racing: bool = True) -> tuple[dict, pd.DataFrame]:
     """Una replica de diseno: carrera reproducida y curvas por paso de la carrera y de la evaluacion completa (C1, C2)."""
     gt = gt[gt.tree.isin(trees)]
-    full = full_ranking(gt, pb, tau, factor) if full is None else full
+    full = full_ranking(gt, pb) if full is None else full
     rng = random.Random(s)
     order = stratified_order(sorted(gt.instance.unique()), strata, rng)
     seeds = sorted(gt.seed.unique())
     rng.shuffle(seeds)
-    oracle = ReplayOracle(gt, pb, tau, factor)
+    oracle = ReplayOracle(gt, pb)
     res = RaceEvaluator(oracle, trees, order, seeds, t_first, alpha, capping, racing).run()
     f = full.set_index("tree")
     best = f.cost_full.idxmin()
@@ -148,24 +154,24 @@ def replicate(gt: pd.DataFrame, trees: list[str], pb: dict, tau: float, factor: 
     # curvas: carrera (lider por paso) y evaluacion completa incremental en el mismo orden de instancias
     curves = [dict(method="racing", step=st, alive=al, cpu=cpu / cpu_full, regret_pp=float(f.gap_full[ld] - f.gap_full[best]))
               for st, al, cpu, ld in res.steps]
-    par = gt.assign(par=[par_cost(r.cpu, r.gap, pb[r.tree], tau, factor) for r in gt.itertuples()])
+    par = with_integral(gt, pb)
     cum_cpu = 0.0
     for j, inst in enumerate(order, 1):
         cum_cpu += float(par[par.instance == inst].cpu.sum())
-        sub = par[par.instance.isin(order[:j])].groupby("tree").par.mean()
+        sub = par[par.instance.isin(order[:j])].groupby("tree").pint.mean()
         ld = sub.idxmin()
         curves.append(dict(method="completa", step=j, alive=len(trees), cpu=cum_cpu / cpu_full,
                            regret_pp=float(f.gap_full[ld] - f.gap_full[best])))
     return out, pd.DataFrame(curves).assign(replicate=s)
 
 
-def calibrate(gt, trees, pb, tau, factor, strata, t_firsts, alphas, reps: int, top_k: int, delta: float, log=print):
+def calibrate(gt, trees, pb, strata, t_firsts, alphas, reps: int, top_k: int, delta: float, log=print):
     """Barrido de (t_first, alpha) con `reps` replicas. Criterio fijado antes: minimo CPU sujeto a regret medio <= delta."""
-    full = full_ranking(gt[gt.tree.isin(trees)], pb, tau, factor)
+    full = full_ranking(gt[gt.tree.isin(trees)], pb)
     rows, reps_all, curves = [], [], []
     for tf in t_firsts:
         for a in alphas:
-            rr = [replicate(gt, trees, pb, tau, factor, strata, tf, a, s, top_k, full) for s in range(reps)]
+            rr = [replicate(gt, trees, pb, strata, tf, a, s, top_k, full) for s in range(reps)]
             d = pd.DataFrame([x for x, _ in rr])
             reps_all.append(d)
             curves.append(pd.concat([c for _, c in rr]).assign(t_first=tf, alpha=a))

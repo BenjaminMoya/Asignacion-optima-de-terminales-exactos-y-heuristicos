@@ -1,7 +1,9 @@
 """Contrastes H1 y H2 de la Propuesta V9c (sec. 3.3, tabla de hipotesis). Funciones puras sobre tablas de corridas.
 
 H1 (asignacion), para cada alternativa j en {uniforme, aleatoria, todo_exacto, todo_heuristico} y cada instancia i:
-  D_j(i) = C_j(i) - C_opt(i) (costo PAR) y E_j(i) = G_opt(i) - G_j(i) (gap, pp).
+  D_j(i) = C_j(i) - C_opt(i) (costo = CPU consumido por el arbol, s) y E_j(i) = G_opt(i) - G_j(i) (gap, pp).
+  El costo es el CPU real porque el PAR10 con gap objetivo de 1 % se satura en las tripletas de BPP y en PFSP 50x20
+  (cambio acordado; CAMBIOS.md). PAR10 e integral primal se informan como sensibilidad.
   Costo:   H0 mu_D <= 0 vs H1 mu_D > 0, permutacion por cambio de signo unilateral (sensibilidad: Wilcoxon).
   Calidad: H0 mu_E >= delta vs H1 mu_E < delta, cota superior BCa al 95 % (sensibilidad: t de Student; delta en 0,25 y 1,0).
   Decision: p_j = max(p_costo, p_calidad) (union-interseccion) y Holm sobre los p_j evaluables. Si la optima coincide con
@@ -15,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.evaluation.runner import par_cost
+from src.evaluation.runner import par_cost, primal_integral
 from src.statistical.stats_utils import (bca_interval, bca_upper_p, bootstrap_ci, friedman_permutation, holm, iut_p,
                                          rank_biserial_paired, signflip_test, t_upper_p, wilcoxon_p)
 
@@ -26,16 +28,17 @@ ALTS = STRATS[1:]
 
 
 def strategy_blocks(gt: pd.DataFrame, group_of: dict, pb: dict, tau: float, factor: float) -> pd.DataFrame:
-    """Una fila por (instancia, estrategia): costo PAR, gap y CPU medios sobre semillas (y sobre los arboles del grupo en
-    las estrategias con una asignacion por semilla). La unidad de analisis es la instancia (V9c 3.3)."""
+    """Una fila por (instancia, estrategia): CPU, gap, PAR e integral primal medios sobre semillas (y sobre los arboles del
+    grupo en las estrategias con una asignacion por semilla). La unidad de analisis es la instancia (V9c 3.3)."""
     d = gt.assign(group=gt.tree.map(group_of))
     d["par"] = [par_cost(r.cpu, r.gap, pb[r.tree], tau, factor) for r in d.itertuples()]
-    return d.groupby(["instance", "group"])[["par", "gap", "cpu"]].mean().reset_index()
+    d["pint"] = [primal_integral(r.cum, r.gaps, pb[r.tree]) for r in d.itertuples()] if "cum" in d else float("nan")
+    return d.groupby(["instance", "group"])[["cpu", "gap", "par", "pint"]].mean().reset_index()
 
 
 def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, sens_deltas, perm_kw: dict, n_boot: int) -> dict:
     wide = lambda m: blocks.pivot(index="instance", columns="group", values=m)
-    cost, gap = wide("par"), wide("gap")
+    cost, gap, par, pint = wide("cpu"), wide("gap"), wide("par"), wide("pint")
     rows = []
     for j in ALTS:
         if j in coincide or j not in cost:
@@ -47,6 +50,10 @@ def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, s
         lo, hi = bca_interval(D, n_boot=n_boot)
         rows.append(dict(alt=j, evaluable=True, n=len(D), mean_D=float(D.mean()), median_D=float(np.median(D)), D_ci_lo=lo, D_ci_hi=hi,
                          rank_biserial=rank_biserial_paired(D), p_cost=p_c, p_cost_wilcoxon=wilcoxon_p(D, "greater"),
+                         p_cost_par=signflip_test((par[j] - par["optima"]).to_numpy(), "greater", **perm_kw),
+                         frac_par_ties=float(np.mean(np.isclose(par[j], par["optima"]))),
+                         p_cost_integral=signflip_test((pint[j] - pint["optima"]).to_numpy(), "greater", **perm_kw)
+                         if pint[j].notna().all() else np.nan,
                          mean_E=float(E.mean()), E_upper95=bca_interval(E, side="upper", n_boot=n_boot), p_quality=p_q,
                          p_quality_t=t_upper_p(E, delta), frac_E_zero=float(np.mean(np.isclose(E, 0))),
                          **{f"p_quality_delta{dd:g}": bca_upper_p(E, dd, n_boot=n_boot) for dd in sens_deltas},
@@ -57,10 +64,10 @@ def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, s
     if ev.any():
         t.loc[ev, "p_holm"] = holm(t.loc[ev, "p_j"].tolist())
     t["conclusion"] = np.where(~ev, "no evaluable", np.where(t.p_holm < alpha, "se rechazan ambas H0", "no se rechaza"))
-    refs = blocks[~blocks.group.isin(STRATS)].groupby("group")[["par", "gap", "cpu"]].mean()
+    refs = blocks[~blocks.group.isin(STRATS)].groupby("group")[["cpu", "gap", "par", "pint"]].mean()
     stat, p = friedman_permutation(cost[[c for c in STRATS if c in cost]].dropna(axis=1))
     return dict(tests=t, refs=refs, friedman=dict(stat=stat, p=p, n_blocks=len(cost)),
-                means=blocks.groupby("group")[["par", "gap", "cpu"]].mean())
+                means=blocks.groupby("group")[["cpu", "gap", "par", "pint"]].mean())
 
 
 def h2_tests(design: pd.DataFrame, delta: float, alpha: float, threshold: float, sens_thresholds, perm_kw: dict,

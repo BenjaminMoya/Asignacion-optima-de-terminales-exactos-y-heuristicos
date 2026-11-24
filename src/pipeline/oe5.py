@@ -29,8 +29,8 @@ from src.statistical.stats_utils import power_noninferiority
 
 
 def _gp_job(j):
-    dom, insts, rf, B, tau, factor, pop, gens, seed = j
-    tree, log = gp_search(dom, insts, rf, B, tau, factor, pop, gens, seed)
+    dom, insts, rf, B, pop, gens, seed = j
+    tree, log = gp_search(dom, insts, rf, B, pop, gens, seed)
     return dict(seed=seed, tree=tree.to_dict(), log=log)
 
 
@@ -67,7 +67,7 @@ def run(ctx: Ctx) -> None:
         g = o5["gp"]
         sub = train[:g["fitness_instances"]]
         ctx.log(f"{dom}: GP libre, {g['seeds']} semillas (poblacion {g['pop']}, {g['gens']} generaciones, {len(sub)} instancias)")
-        gp = run_jobs(_gp_job, [(dom, sub, r, B, tau, factor, g["pop"], g["gens"], s) for s in range(g["seeds"])],
+        gp = run_jobs(_gp_job, [(dom, sub, r, B, g["pop"], g["gens"], s) for s in range(g["seeds"])],
                       lambda j: f"gp|{j[-1]}", ctx.cfg["run"]["workers"], ctx.clock_cfg(), ctx.cfg.path("oe5", f"gp_{dom}.jsonl"),
                       ctx.cfg["clock"]["canary_tol"], ctx.log)
         pd.DataFrame([dict(seed=x["seed"], **e) for x in gp for e in x["log"]]).to_csv(ctx.cfg.path("oe5", f"gp_log_{dom}.csv"), index=False)
@@ -108,13 +108,18 @@ def run(ctx: Ctx) -> None:
         ctx.log(f"{dom}: H2, matriz de diseno ({len(cands)} candidatas x {len(train)} instancias de entrenamiento x "
                 f"{o4['exec_seeds']} semillas)")
         gd = evaluate(ctx, cands, train, lambda p: range(o4["exec_seeds"]), r, f"oe5/design_{dom}")
-        full = full_ranking(gd, pbc, tau, factor)
+        full = full_ranking(gd, pbc)
+        # referencias de la curva C1b: integral primal media en las MISMAS instancias de aptitud de GP
+        from src.evaluation.racing import with_integral
+        gi = with_integral(gd[gd.instance.isin([i.name for i in sub])], pbc).groupby("tree").pint.mean()
+        ctx.cfg.path("oe5", f"gp_refs_{dom}.json").write_text(json.dumps({
+            "optima del modelo": float(gi[ids[0]]), "mejor candidata (evaluacion completa)": float(gi.min())}), encoding="utf8")
         strata = gd.groupby("instance").gap.mean().to_dict()
         calib = float(pd.read_parquet(ctx.cfg.out / "oe4" / f"matrix_{dom}.parquet").query("tree in @ids").cpu.sum())
         rc = racing_cfg[dom]
         reps, curves = [], []
         for s in range(o4["design_seeds"]):
-            x, c = replicate(gd, ids, pbc, tau, factor, strata, rc["t_first"], rc["alpha"], s, o4["top_k"], full)
+            x, c = replicate(gd, ids, pbc, strata, rc["t_first"], rc["alpha"], s, o4["top_k"], full)
             reps.append(x)
             curves.append(c)
         design = pd.DataFrame(reps)

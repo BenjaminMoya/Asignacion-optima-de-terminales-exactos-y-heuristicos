@@ -47,8 +47,19 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
 - C5 usa el registro de búsqueda de CP-SAT (`#Bound`, `#n`), porque la API de Python no expone un callback de cota.
 
 ## OE4 y OE5 (F5)
-- `tau_eval` de PFSP pasa de 2 % (V8) a 1 %, como define V9c 3.3 para ambos dominios. Riesgo: si pocas corridas alcanzan
-  1 % en 2 s, el costo PAR se satura; se vigila en la corrida completa.
+- **Medidas de costo (decisión del autor, 24 nov):** con τ = 1 % el PAR10 se saturaba. En el perfil de humo ninguna
+  corrida alcanzó gap ≤ 1 % en las tripletas de BPP (el mínimo observado fue exactamente un contenedor: 2,5 pp en t120 y
+  1,2 pp en t249, porque nadie llega al óptimo n/3) ni en PFSP 50×20 (mínimo 1,38 %); todas las estrategias habrían costado
+  10 × B y H1 no habría discriminado. Se adoptó:
+  - **H1:** costo = CPU consumido por el árbol (lo que minimiza el modelo y lo que pregunta P1); la calidad la controla la
+    no inferioridad del gap. PAR10 con τ (`tau_eval`) e integral primal se informan como sensibilidad, junto con la
+    fracción de instancias sin diferencia de PAR.
+  - **Racing (OE4 y H2) y aptitud de GP:** integral primal normalizada (gap medio durante la ejecución; 100 % antes de la
+    primera solución y gap final hasta B). Es no negativa y acumulativa, así que el capping sigue siendo válido: una corrida
+    se corta cuando su integral parcial hace que la suma del candidato supere la del mejor; se le asigna esa cota inferior.
+  - **Referencias de BPP:** se mantienen 3600 s por instancia y 8 h en total.
+  - Ajustes que esto exige a V9c: 3.3 (definición de costo de H1), tabla de hipótesis (D_j en CPU), 5.2 paso 7 y la
+    especificación del racing (costo = integral primal) y Anexo D (τ pasa a ser parámetro de sensibilidad).
 - Estratos de la carrera: dificultad observada de cada instancia (gap medio de las candidatas), no la cota inferior.
 - H2: diseño sobre entrenamiento, regret medido en prueba (V9c, tabla de hipótesis); costo de calibración de OE4 prorrateado
   entre las 30 réplicas.
