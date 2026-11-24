@@ -18,8 +18,16 @@ def _square(x):
 
 def test_fine_clock_resolution_and_calibration():
     assert timing.measure_resolution(time.perf_counter, 5000) < 1e-3
-    cal = timing.calibrate(0.5, 3)
-    assert abs(cal["ratio_median"] - 1) < 0.05                     # criterio de produccion: mediana (sin fijar el nucleo)
+    import psutil
+    proc = psutil.Process()
+    aff, nice = proc.cpu_affinity(), proc.nice()
+    try:                                                           # mismas condiciones que produccion: proceso fijado
+        timing.pin_to_core(1 if len(timing.physical_cores()) > 1 else 0)
+        cal = timing.calibrate(1.5, 3)                             # bloques largos: cuantizacion de process_time <= 1 %
+    finally:
+        proc.cpu_affinity(aff)
+        proc.nice(nice)
+    assert abs(cal["ratio_median"] - 1) < 0.03
     assert timing.b_min_for(0.015625) == 0.15625 and timing.b_min_for(2e-7) == 0.01
 
 
