@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from src.core.instance import gen_falkenauer_u, gen_taillard
+from fixtures import bpp_head, pfsp_head
 from src.generator.tree import Node, crossover, gen_tree, is_valid, leaf, mutate, run_tree
 
 N_SAMPLES = 1000
@@ -33,7 +33,7 @@ def test_validator_rejects_ill_typed():
     assert is_valid(Node("SEQ", [leaf("FFD"), Node("REPEAT_UNTIL", [leaf("LNS")], reps=2)]), "bpp")
 
 
-@pytest.mark.parametrize("dom,inst", [("bpp", gen_falkenauer_u(40, 3)), ("pfsp", gen_taillard(10, 5, 9))])
+@pytest.mark.parametrize("dom,inst", [("bpp", bpp_head("u120", 40)), ("pfsp", pfsp_head("20x10", 10, 5))])
 def test_executed_trees_give_feasible_solutions(dom, inst):
     rng = random.Random(4)
     for _ in range(15):

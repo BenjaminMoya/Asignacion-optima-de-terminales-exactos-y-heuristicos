@@ -1,10 +1,31 @@
-# OE1 tarea 1.3 - dominios, instancias y metricas (implementado en src/core/instance.py y src/analysis/benchmark.py)
+# OE1 tarea 1.3 - dominios, instancias y metricas (propuesta V8). Solo instancias OFICIALES de official_instances/
+# (implementado en src/core/official.py y src/analysis/benchmark.py)
 metricas:
-  gap: "(costo - mejor_conocido)/mejor_conocido*100; BPP: mejor_conocido = cota inferior (ceil(sum/C), n/3 en triplets); PFSP: mejor costo observado"
-  cpu_time: "time.process_time() del terminal (s)"
-  censored: "el limite de tiempo corto la ejecucion antes de converger/certificar"
+  gap: "gap respecto de la referencia = (costo - ref)/ref*100. BPP: ref = cota inferior ceil(sum/C) (= n/3, optimo, en triplets). PFSP: bks_pfsp.csv oficial si existe; si no, el mejor costo observado (optimista). No es gap de optimalidad salvo que ref sea un optimo demostrado"
+  cpu_time: "time.process_time() del terminal (s); objetivo del modelo = CPU esperada"
+  par10: "complementaria: CPU si el terminal mejora de estado, 10 x presupuesto si no (PAR10 respecto del objetivo de mejora de estado); a nivel de arbol, CPU si gap <= tau (1 % BPP, 2 % PFSP), 10 x presupuesto si no"
+  estados: "sigma0 sin solucion; sigma1 gap > 5 %; sigma2 1 % < gap <= 5 %; sigma3 gap <= 1 %"
 bpp:
-  clases: {u120: "Falkenauer u, n=120, C=150", u250: "Falkenauer u, n=250, C=150", t120: "Falkenauer triplets, n=120, C=1000"}
+  fuente: "BPPLIB / Falkenauer (official_instances/BPPLIB/1_Falkenauer)"
+  clases:
+    u120: {particion: train, descripcion: "Falkenauer U, n=120, C=150, 20 instancias"}
+    u250: {particion: val, descripcion: "Falkenauer U, n=250, C=150, 20 instancias"}
+    t120: {particion: test, descripcion: "Falkenauer T (triplets), n=120, C=1000, 20 instancias"}
+    t249: {particion: test, descripcion: "Falkenauer T (triplets), n=249, C=1000, 20 instancias"}
 pfsp:
-  clases: {"20x10": "Taillard-style 20 jobs x 10 maq", "50x10": "Taillard-style 50x10", "50x20": "Taillard-style 50x20"}
-budgets_s: [0.05, 0.25, 1.0]
+  fuente: "Taillard (1993): semillas oficiales de official_instances/PFSP/flowshop2.txt (generador de las 120 instancias) + generador oficial"
+  clases:
+    20x10: {particion: train, descripcion: "ta011-ta020"}
+    50x10: {particion: val, descripcion: "ta041-ta050"}
+    20x20: {particion: test, descripcion: "ta021-ta030"}
+    50x20: {particion: test, descripcion: "ta051-ta060"}
+perfilado:
+  semillas: 30
+  presupuestos_s: "THETA: 15 niveles log-espaciados entre 0.01 y 1 s (multiplos de 1 ms), medidos directamente (sin interpolacion)"
+  solo_particion: train
+  suavizado: "regresion isotonica no creciente solo sobre el gap; CPU y PAR10 quedan como medias empiricas"
+modelo:
+  profundidad_max: 4
+  hojas: "2^D <= 16"
+  escala: 100000
+  constructivos: "solo en la primera hoja, perfilados desde sigma0"

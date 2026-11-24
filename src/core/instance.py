@@ -1,4 +1,4 @@
-"""Instancias de BPP (estilo Falkenauer) y PFSP (estilo Taillard): generadores, parsers y costos."""
+"""Instancias de BPP (BPPLIB/Falkenauer) y PFSP (Taillard): parsers, generador oficial de Taillard y costos."""
 from __future__ import annotations
 
 import math
@@ -40,36 +40,11 @@ class BPPInstance:
         return [[i] for i in range(self.n)]
 
 
-def gen_falkenauer_u(n: int, seed: int) -> BPPInstance:
-    """Clase 'u' de Falkenauer: tamaños uniformes en [20, 100], capacidad 150."""
-    rng = random.Random(seed)
-    sizes = tuple(rng.randint(20, 100) for _ in range(n))
-    return BPPInstance(f"u{n}_{seed:02d}", 150, sizes, klass=f"u{n}")
-
-
-def gen_falkenauer_t(n: int, seed: int) -> BPPInstance:
-    """Clase 'triplets' de Falkenauer: n/3 contenedores llenos exactos (capacidad 1000, tamaños 250-500)."""
-    assert n % 3 == 0
-    rng = random.Random(seed)
-    cap, sizes = 1000, []
-    for _ in range(n // 3):
-        a = rng.randint(380, 490)
-        b = rng.randint(250, 500 - 1)
-        c = cap - a - b
-        while not (250 <= c <= 500) or c < 1:
-            a = rng.randint(380, 490)
-            b = rng.randint(250, 499)
-            c = cap - a - b
-        sizes += [a, b, c]
-    rng.shuffle(sizes)
-    return BPPInstance(f"t{n}_{seed:02d}", cap, tuple(sizes), klass=f"t{n}", known_opt=n // 3)
-
-
-def parse_bpp(path: str | Path) -> BPPInstance:
-    """Formato BPPLIB/Falkenauer: n, capacidad, y luego n tamaños (uno por línea)."""
+def parse_bpp(path: str | Path, klass: str = "", known_opt: int | None = None) -> BPPInstance:
+    """Formato BPPLIB (.txt): n (línea 1), capacidad C (línea 2) y luego n pesos enteros."""
     tok = Path(path).read_text().split()
     n, cap = int(tok[0]), int(tok[1])
-    return BPPInstance(Path(path).stem, cap, tuple(int(x) for x in tok[2:2 + n]))
+    return BPPInstance(Path(path).stem, cap, tuple(int(x) for x in tok[2:2 + n]), klass=klass, known_opt=known_opt)
 
 
 # ----------------------------------------------------------------------------- PFSP
@@ -129,17 +104,17 @@ def _taillard_unif(seed: int, low: int, high: int) -> tuple[int, int]:
     return seed, low + int(seed / m * (high - low + 1))
 
 
-def gen_taillard(n: int, m: int, seed: int) -> PFSPInstance:
-    """Generador congruencial de Taillard (1993): tiempos U[1,99], generados máquina a máquina.
+def gen_taillard(n: int, m: int, seed: int, name: str | None = None) -> PFSPInstance:
+    """Generador congruencial oficial de Taillard (1993): tiempos U[1,99], generados máquina a máquina.
 
-    Las semillas oficiales de Taillard no están embebidas; se usa el mismo generador con semillas propias,
-    por lo que son instancias 'estilo Taillard' (mismo tamaño y distribución), no las instancias oficiales.
+    Con la semilla de tiempos publicada (official_instances/PFSP/flowshop2.txt) reproduce exactamente la instancia
+    oficial (se verifica contra la matriz de control de ese archivo en tests/test_official.py).
     """
     s, p = seed, [[0] * m for _ in range(n)]
     for k in range(m):
         for j in range(n):
             s, p[j][k] = _taillard_unif(s, 1, 99)
-    return PFSPInstance(f"ta{n}x{m}_{seed}", tuple(tuple(r) for r in p), klass=f"{n}x{m}")
+    return PFSPInstance(name or f"ta{n}x{m}_{seed}", tuple(tuple(r) for r in p), klass=f"{n}x{m}")
 
 
 def parse_pfsp(path: str | Path) -> PFSPInstance:

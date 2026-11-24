@@ -1,10 +1,11 @@
 import pytest
 
-from src.core.instance import gen_falkenauer_t, gen_falkenauer_u, gen_taillard, parse_bpp, parse_pfsp
+from fixtures import bpp_head, bpp_official, pfsp_head
+from src.core.instance import gen_taillard, parse_bpp, parse_pfsp
 from src.terminals import all_terminals, make_terminal, terminal_names
 
-BPP = [gen_falkenauer_u(60, 1), gen_falkenauer_t(30, 2)]
-PFSP = [gen_taillard(12, 5, 873654221), gen_taillard(20, 10, 379008056)]
+BPP = [bpp_head("u120", 60), bpp_head("t120", 45)]
+PFSP = [pfsp_head("20x10", 12, 5), pfsp_head("20x10", 20, 10, idx=1)]
 CASES = [("bpp", i) for i in BPP] + [("pfsp", i) for i in PFSP]
 
 
@@ -56,22 +57,43 @@ def test_determinism_same_seed(dom, inst):
 
 
 def test_bpp_triplet_known_optimum_and_lb():
-    inst = gen_falkenauer_t(30, 5)
-    assert inst.known_opt == 10 and inst.lower_bound == 10
-    assert sum(inst.sizes) == 10 * inst.capacity
+    inst = bpp_official("t120", 3)
+    assert inst.known_opt == 40 and inst.lower_bound == 40
+    assert sum(inst.sizes) == 40 * inst.capacity
 
 
-def test_exact_matches_known_optimum_small():
-    inst = gen_falkenauer_t(15, 3)
+def _opt_bins(sizes, cap):
+    """Optimo exacto por busqueda exhaustiva (instancias de ~12 items)."""
+    sizes, best = sorted(sizes, reverse=True), [len(sizes)]
+
+    def go(i, bins):
+        if len(bins) >= best[0]:
+            return
+        if i == len(sizes):
+            best[0] = len(bins)
+            return
+        for j in range(len(bins)):
+            if bins[j] + sizes[i] <= cap:
+                bins[j] += sizes[i]
+                go(i + 1, bins)
+                bins[j] -= sizes[i]
+        go(i + 1, bins + [sizes[i]])
+
+    go(0, [])
+    return best[0]
+
+
+def test_exact_matches_independent_optimum_small():
+    inst = bpp_head("u120", 12)
     from src.terminals.bpp.exact import BPPCPSat
     r = BPPCPSat(m=None).execute(inst, [[i] for i in range(inst.n)], 5, 0)
-    assert r.cost == inst.known_opt
+    assert r.cost == _opt_bins(inst.sizes, inst.capacity)
 
 
 def test_pfsp_neh_beats_palmer_on_average_and_lb_valid():
     wins = 0
     for s in range(5):
-        i = gen_taillard(20, 10, 1000 + s)
+        i = pfsp_head("20x10", 20, 10, idx=s)
         neh = make_terminal("pfsp", "NEH").execute(i).cost
         assert neh >= i.lower_bound
         wins += neh <= make_terminal("pfsp", "Palmer").execute(i).cost
@@ -79,15 +101,14 @@ def test_pfsp_neh_beats_palmer_on_average_and_lb_valid():
 
 
 def test_pfsp_bnb_window_optimal_on_window():
-    i = gen_taillard(8, 4, 55)
+    i = pfsp_head("20x10", 8, 4)
     seq = list(range(8))
     r = make_terminal("pfsp", "BnB_Window", window=8).execute(i, seq, 10, 0)
     import itertools
     assert r.cost == min(i.makespan(list(p)) for p in itertools.permutations(range(8)))
 
 
-def test_taillard_generator_known_first_values():
-    # Verificacion contra el generador congruencial: reproducible y dentro de [1,99]
+def test_taillard_generator_reproducible_range():
     a, b = gen_taillard(20, 5, 873654221), gen_taillard(20, 5, 873654221)
     assert a.p == b.p and all(1 <= x <= 99 for r in a.p for x in r)
 

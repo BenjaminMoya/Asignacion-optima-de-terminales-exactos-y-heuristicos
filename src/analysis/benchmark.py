@@ -1,70 +1,108 @@
-"""Benchmark de terminales (perfilado preliminar) y de arboles aleatorios. Medible y reproducible."""
+"""Perfilado por estado de los terminales (V8, sec. 2.3 y 5.2) y estudio de validez de arboles.
+
+El perfilado mide cada terminal sobre las instancias de ENTRENAMIENTO desde cada estado entrante: para cada instancia se
+arma un pool de soluciones (una por estado sigma1..sigma3) y cada mejorador parte de ellas. Los constructivos se miden
+una vez, desde sigma0 (solo pueden ocupar la primera hoja).
+"""
 from __future__ import annotations
 
+import json
 import random
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from src.core.instance import gen_falkenauer_t, gen_falkenauer_u, gen_taillard
-from src.generator.tree import gen_tree, is_valid, meta, run_tree
+from src.core.official import bks_overrides, load_official, partition_of
+from src.generator.tree import gen_tree, is_valid, meta
+from src.profiling.exporter import THETA, state_of_gap
 from src.terminals import make_terminal, terminal_names
 
-BASE = {"bpp": "FFD", "pfsp": "NEH"}  # constructivo que entrega la solucion inicial a los mejoradores
+__all__ = ["BASE", "BUDGET_SETS", "train_instances", "build_pools", "run_terminal_benchmark", "validity_study"]
+
+# --- Constantes --------------------------------------------------------------
+BASE = {"bpp": "FFD", "pfsp": "NEH"}                    # constructivo que arma el pool de soluciones entrantes
+REF_TERMINAL = {"bpp": None, "pfsp": "IG"}              # corrida larga que fija la referencia de PFSP (sin BKS oficial)
+POOL_BUDGETS = (0.01, 0.03, 0.1, 0.3)                   # presupuestos de los heuristicos que degradan/mejoran el pool
+STATE_TARGET = {1: 10.0, 2: 2.5, 3: 0.5}                # gap (%) deseado de la solucion representante de cada estado
+BUDGET_SETS = {"quick": (THETA[0], THETA[7], THETA[14]), "std": tuple(THETA[i] for i in (0, 3, 7, 10, 14)), "full": THETA}
 
 
-def build_instances(per_class: int = 3):
-    """3 clases por dominio (OE3 pide >=3 clases). Semillas fijas -> instancias reproducibles."""
-    out = []
-    for s in range(1, per_class + 1):
-        out += [gen_falkenauer_u(120, s), gen_falkenauer_u(250, s), gen_falkenauer_t(120, s)]
-        out += [gen_taillard(20, 10, 873654220 + s), gen_taillard(50, 10, 173654220 + s),
-                gen_taillard(50, 20, 273654220 + s)]
-    return out
+# --- Instancias y pool de soluciones entrantes --------------------------------
+def train_instances(per_class: int | None = None) -> list:
+    """Instancias oficiales de la particion de entrenamiento (las `per_class` primeras de cada clase)."""
+    return [i for i in load_official(per_class) if partition_of(i) == "train"]
 
 
-def _job(args):
-    inst, name, budget, seed = args
+def _pool(inst, ref_budget: float) -> dict:
+    """Pool de `inst`: referencia de costo y una solucion representante por estado (si existe) con su gap."""
     dom = inst.domain
-    t = make_terminal(dom, name)
     base = make_terminal(dom, BASE[dom]).execute(inst, None, 1.0, 0)
-    if t.role == "builder":
-        r, start = base if name == BASE[dom] else t.execute(inst, None, 1.0, seed), base
-    else:
-        r, start = t.execute(inst, base.solution, budget, seed), base
+    ref = bks_overrides().get(inst.name, inst.lower_bound if dom == "bpp" else base.cost)
+    if REF_TERMINAL[dom] and inst.name not in bks_overrides():
+        ref = min(ref, make_terminal(dom, REF_TERMINAL[dom]).execute(inst, base.solution, ref_budget, 99).cost)
+    cands = [(inst.trivial_solution(), inst.cost(inst.trivial_solution())), (base.solution, base.cost)]
+    for name in terminal_names(dom):
+        if meta(dom, name) == ("H", "improver"):
+            for start, _ in list(cands[:2]):
+                for b in POOL_BUDGETS:
+                    r = make_terminal(dom, name).execute(inst, start, b, 1000)
+                    cands.append((r.solution, r.cost))
+    ref = min(ref, min(c for _, c in cands)) if dom == "pfsp" else ref
+    out = {}
+    for s, target in STATE_TARGET.items():
+        ok = [(sol, (c - ref) / ref * 100) for sol, c in cands if state_of_gap((c - ref) / ref * 100) == s]
+        if ok:
+            sol, g = min(ok, key=lambda t: abs(np.log(t[1] + 1e-3) - np.log(target)))
+            out[s] = {"sol": sol, "gap": g}
+    return {"ref": ref, "states": out}
+
+
+def build_pools(insts: list, path: Path, ref_budget: float) -> dict:
+    """Pools por instancia, persistidos en `path` para que una corrida reanudada use las mismas soluciones entrantes."""
+    pools = json.loads(Path(path).read_text()) if Path(path).exists() else {}
+    for inst in insts:
+        if inst.name not in pools:
+            pools[inst.name] = _pool(inst, ref_budget)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(pools))
+    return {k: {"ref": v["ref"], "states": {int(s): x for s, x in v["states"].items()}} for k, v in pools.items()}
+
+
+# --- Perfilado ----------------------------------------------------------------
+def _job(args):
+    inst, name, budget, state, seed, start = args
+    t = make_terminal(inst.domain, name)
+    r = t.execute(inst, None if t.role == "builder" else start, 1.0 if t.role == "builder" else budget, seed)
     assert inst.is_feasible(r.solution)
-    return dict(domain=dom, klass=inst.klass, instance=inst.name, terminal=name, kind=t.kind, role=t.role,
-                budget=budget if t.role == "improver" else 0.0, seed=seed, cost=r.cost, base_cost=start.cost,
-                cpu_time=r.cpu_time, censored=r.is_censored, lb=inst.lower_bound)
+    return dict(domain=inst.domain, klass=inst.klass, partition=partition_of(inst), instance=inst.name, terminal=name,
+                kind=t.kind, role=t.role, budget=budget if t.role == "improver" else 0.0, state_in=state, seed=seed,
+                cost=r.cost, cpu_time=r.cpu_time, censored=r.is_censored)
 
 
-GRID_QUICK = (0.05, 0.25, 1.0)
-GRID_FULL = (0.02, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0)  # grilla de presupuestos Theta del perfilado
+def _key(j) -> str:
+    inst, name, budget, state, seed, _ = j
+    return f"{inst.name}|{name}|{budget}|{state}|{seed}"
 
 
-def _key(j):
-    inst, name, budget, seed = j
-    return f"{inst.name}|{name}|{budget}|{seed}"
+def run_terminal_benchmark(insts: list, budgets, seeds, pools: dict, workers: int = 3, ckpt: Path | None = None):
+    """Perfilado por lotes, reanudable con `ckpt` (jsonl, una linea por corrida).
 
-
-def run_terminal_benchmark(insts, budgets=GRID_QUICK, seeds=(0, 1, 2), workers=3, ref_budget=2.0, ckpt=None):
-    """Perfilado por lotes. Con `ckpt` (jsonl) reanuda: salta las corridas ya consolidadas (checkpointing atomico por linea)."""
-    import json
-    from pathlib import Path
+    Returns:
+        (corridas, pool_df, bks): corridas crudas, estados entrantes por instancia y referencia final del gap por instancia.
+    """
     jobs = []
     for inst in insts:
         for name in terminal_names(inst.domain):
             if meta(inst.domain, name)[1] == "builder":
-                jobs.append((inst, name, 0.0, 0))
+                jobs.append((inst, name, 0.0, 0, 0, None))
             else:
-                jobs += [(inst, name, b, s) for b in budgets for s in seeds]
-        if inst.domain == "pfsp":  # corrida larga de referencia (mejor conocido empirico)
-            jobs.append((inst, "IG", ref_budget, 99))
+                jobs += [(inst, name, b, s, sd, pools[inst.name]["states"][s]["sol"])
+                         for s in pools[inst.name]["states"] for b in budgets for sd in seeds]
     done = {}
     if ckpt and Path(ckpt).exists():
-        for line in Path(ckpt).read_text().splitlines():
-            r = json.loads(line)
-            done[r["key"]] = r
+        done = {r["key"]: r for r in map(json.loads, Path(ckpt).read_text().splitlines())}
     todo = [j for j in jobs if _key(j) not in done]
     print(f"{len(jobs)} corridas, {len(done)} ya consolidadas, {len(todo)} por ejecutar", flush=True)
     f = open(ckpt, "a") if ckpt else None
@@ -72,30 +110,22 @@ def run_terminal_benchmark(insts, budgets=GRID_QUICK, seeds=(0, 1, 2), workers=3
         for j, r in zip(todo, ex.map(_job, todo, chunksize=2)):
             done[_key(j)] = r
             if f:
-                f.write(json.dumps({"key": _key(j), **r}) + chr(10)); f.flush()
+                f.write(json.dumps({"key": _key(j), **r}) + "\n")
+                f.flush()
     if f:
         f.close()
-    rows = [{k: v for k, v in done[_key(j)].items() if k != "key"} for j in jobs]
-    df = pd.DataFrame(rows)
-    # mejor conocido: BPP -> cota inferior (ceil de la suma / n/3 en triplets); PFSP -> mejor costo observado
-    best = df.groupby("instance").cost.min()
-    df["best_known"] = [r.lb if r.domain == "bpp" else min(best[r.instance], r.cost) for r in df.itertuples()]
-    df["gap"] = (df.cost - df.best_known) / df.best_known * 100
-    df["base_gap"] = (df.base_cost - df.best_known) / df.best_known * 100
-    return df[~((df.terminal == "IG") & (df.seed == 99))].reset_index(drop=True)
+    runs = pd.DataFrame([{k: v for k, v in done[_key(j)].items() if k != "key"} for j in jobs])
+    ov, obs = bks_overrides(), runs.groupby("instance").cost.min()
+    bks = {i.name: ov.get(i.name, float(i.lower_bound) if i.domain == "bpp" else min(pools[i.name]["ref"], obs[i.name]))
+           for i in insts}
+    pool_df = pd.DataFrame([dict(domain=i.domain, klass=i.klass, partition=partition_of(i), instance=i.name, state=s,
+                                 gap_in=x["gap"]) for i in insts for s, x in pools[i.name]["states"].items()])
+    return runs, pool_df, bks
 
 
-def _tree_job(args):
-    inst, tree, seed = args
-    sol, cost, cpu, nl = run_tree(tree, inst, seed)
-    assert inst.is_feasible(sol)
-    leaves = tree.leaves()
-    ex = sum(meta(inst.domain, l.terminal)[0] == "E" for l in leaves)
-    return dict(domain=inst.domain, instance=inst.name, klass=inst.klass, cost=cost, cpu_time=cpu,
-                n_leaves=len(leaves), n_exact=ex, n_heur=len(leaves) - ex, depth=tree.depth(), tree=str(tree))
-
-
+# --- Validez de arboles (OE2) ---------------------------------------------------
 def validity_study(n: int = 1000, seed: int = 0) -> pd.DataFrame:
+    """Genera `n` arboles tipados por dominio y verifica que todos sean validos."""
     rng = random.Random(seed)
     rows = []
     for dom in ("bpp", "pfsp"):
@@ -105,15 +135,3 @@ def validity_study(n: int = 1000, seed: int = 0) -> pd.DataFrame:
             rows.append(dict(domain=dom, valid=is_valid(t, dom), depth=t.depth(), size=t.size(), n_leaves=len(lv),
                              n_exact=sum(meta(dom, l.terminal)[0] == "E" for l in lv)))
     return pd.DataFrame(rows)
-
-
-def run_tree_benchmark(insts, n_trees=30, workers=3, seed=0):
-    jobs = []
-    for inst in insts:
-        r2 = random.Random(seed)
-        jobs += [(inst, gen_tree(inst.domain, r2, 3), s) for s in range(n_trees)]
-    with ProcessPoolExecutor(workers) as ex:
-        df = pd.DataFrame(list(ex.map(_tree_job, jobs, chunksize=2)))
-    best = df.groupby("instance").cost.min()
-    df["gap"] = (df.cost - df.instance.map(best)) / df.instance.map(best) * 100
-    return df

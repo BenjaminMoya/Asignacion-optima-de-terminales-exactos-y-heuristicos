@@ -1,0 +1,6 @@
+test,p,median_diff,rank_biserial,ci_lo,ci_hi,n,mean,upper,boot_upper,reject,lo,hi,value,domain
+h3_total,0.9999999783976847,-9.75,-1.0,-9.75,-9.75,30.0,,,,,,,,bpp
+h3_selection,1.0,0.0,0.0,0.0,0.0,30.0,,,,,,,,bpp
+h3b,0.0,,,,,30.0,0.0,0.0,0.0,True,,,,bpp
+spearman,,,,,,,,,,,,,,bpp
+saving_selection,,,,,,,,,,,,,0.0,bpp

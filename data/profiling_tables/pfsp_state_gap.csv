@@ -1,0 +1,4 @@
+domain,klass,partition,state,g_state
+pfsp,20x10,train,1,7.936805363342396
+pfsp,20x10,train,2,2.5584752595114586
+pfsp,20x10,train,3,0.5844272686330914

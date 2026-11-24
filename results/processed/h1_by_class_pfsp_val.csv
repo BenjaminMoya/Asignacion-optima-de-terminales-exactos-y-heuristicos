@@ -1,0 +1,10 @@
+klass,group,par10,gap,cpu
+50x10,aleatoria,4.32,1.834,0.77
+50x10,gp_libre,1.328,2.541,0.063
+50x10,optima,1.431,1.144,0.734
+50x10,ref_hibrido_manual,15.109,2.763,1.005
+50x10,ref_solo_exacto,20.5,4.172,1.985
+50x10,ref_solo_heuristica,2.987,0.692,2.0
+50x10,todo_exacto,7.7,4.202,0.75
+50x10,todo_heuristico,1.408,1.128,0.734
+50x10,uniforme,4.255,2.266,1.068

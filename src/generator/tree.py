@@ -49,6 +49,21 @@ class Node:
     def leaves(self) -> list["Node"]:
         return [self] if self.op == "LEAF" else [l for c in self.children for l in c.leaves()]
 
+    def to_dict(self) -> dict:
+        return {"op": self.op, "children": [c.to_dict() for c in self.children], "terminal": self.terminal,
+                "budget": self.budget, "reps": self.reps}
+
+    @staticmethod
+    def from_dict(d: dict) -> "Node":
+        return Node(d["op"], [Node.from_dict(c) for c in d["children"]], d["terminal"], d["budget"], d["reps"])
+
+    def total_budget(self) -> float:
+        """Suma de presupuestos de las hojas, con REPEAT_UNTIL contado reps veces (cota superior del CPU del arbol)."""
+        if self.op == "LEAF":
+            return self.budget
+        t = sum(c.total_budget() for c in self.children)
+        return t * self.reps if self.op == "REPEAT_UNTIL" else t
+
     def __str__(self) -> str:
         if self.op == "LEAF":
             return f"{self.terminal}@{self.budget:g}s"
@@ -89,21 +104,37 @@ def is_valid(tree: Node, domain: str) -> bool:
 
 
 # ----------------------------------------------------------------------------- ejecucion
+class _Capped(Exception):
+    pass
+
+
 def run_tree(tree: Node, inst, seed: int = 0, terminals: dict | None = None):
     """Ejecuta el arbol. Devuelve (solucion, costo, cpu_total, n_hojas_ejecutadas)."""
+    return run_tree_capped(tree, inst, seed, terminals)[:4]
+
+
+def run_tree_capped(tree: Node, inst, seed: int = 0, terminals: dict | None = None, cap: float | None = None):
+    """Como run_tree, pero con capping (OE4): si el CPU acumulado entre hojas llega a `cap`, se aborta el arbol
+    (el limite de cada hoja se recorta al CPU restante). Devuelve (sol, costo, cpu, n_hojas, capped, cpu_acum_por_hoja,
+    mejor_costo_tras_cada_hoja)."""
     dom = inst.domain
     terms = terminals or {n: make_terminal(dom, n) for n in terminal_names(dom)}
-    state = {"sol": None, "cost": None, "cpu": 0.0, "n": 0}
+    state = {"sol": None, "cost": None, "cpu": 0.0, "n": 0, "cum": [], "costs": []}
 
     def exec_node(n: Node) -> bool:
         """Ejecuta y devuelve True si la solucion mejoro."""
         if n.op == "LEAF":
-            r = terms[n.terminal].execute(inst, state["sol"], n.budget, seed + state["n"])
+            lim = n.budget if cap is None else min(n.budget, max(cap - state["cpu"], 1e-4))
+            r = terms[n.terminal].execute(inst, state["sol"], lim, seed + state["n"])
             state["n"] += 1
             state["cpu"] += r.cpu_time
+            state["cum"].append(state["cpu"])
             prev = state["cost"]
             if prev is None or r.cost <= prev:
                 state["sol"], state["cost"] = r.solution, r.cost
+            state["costs"].append(state["cost"])
+            if cap is not None and state["cpu"] >= cap:
+                raise _Capped
             return prev is None or r.cost < prev
         if n.op == "SEQ":
             a = exec_node(n.children[0])
@@ -118,8 +149,12 @@ def run_tree(tree: Node, inst, seed: int = 0, terminals: dict | None = None):
             any_imp = True
         return any_imp
 
-    exec_node(tree)
-    return state["sol"], state["cost"], state["cpu"], state["n"]
+    capped = False
+    try:
+        exec_node(tree)
+    except _Capped:
+        capped = True
+    return state["sol"], state["cost"], state["cpu"], state["n"], capped, state["cum"], state["costs"]
 
 
 # ----------------------------------------------------------------------------- generacion tipada
