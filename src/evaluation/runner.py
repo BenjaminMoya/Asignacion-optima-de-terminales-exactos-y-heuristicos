@@ -25,6 +25,10 @@ def tree_job(j) -> dict:
 def evaluate(ctx, pop: list[dict], insts: list, seeds_of, refs: dict, tag: str) -> pd.DataFrame:
     """Ejecuta cada arbol de `pop` en cada instancia con las semillas `seeds_of(entry)` (reanudable por `tag`)."""
     jobs = [(p["id"], p["tree"], i, s, refs[i.name]) for p in pop for i in insts for s in seeds_of(p)]
+    # orden instancia-semilla y, dentro, todas las estrategias seguidas (orden estable): cada bloque del canario mezcla las
+    # estrategias, asi un cambio de frecuencia de la CPU no recae sobre una sola de ellas (D37)
+    pos = {i.name: k for k, i in enumerate(insts)}
+    jobs.sort(key=lambda j: (pos[j[2].name], j[3]))
     out = run_jobs(tree_job, jobs, lambda j: f"{j[0]}|{j[2].name}|{j[3]}", ctx.cfg["run"]["workers"], ctx.clock_cfg(),
                    ctx.cfg.path(tag + ".jsonl"), ctx.cfg["clock"]["canary_tol"], ctx.log)
     return pd.DataFrame(out)

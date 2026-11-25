@@ -115,5 +115,6 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
 - **Canario (D30):** `run_jobs` escribe `<ckpt>.flags.json`; el informe agrega una compuerta por etapa (maximo 10 %).
 - `instances()` devuelve orden ronda por clase: los prefijos (aptitud de GP, perfil de humo) quedan estratificados.
 - **Juicio del canario (D37):** los procesos con menos de 3 bloques (tipicos de la repeticion) ya no rebajan el umbral
-  ni se juzgan, y el segundo juicio solo aplica a las corridas repetidas. La corrida 2 se ejecuta con Turbo Boost
-  desactivado (estado maximo del procesador 99 %).
+  ni se juzgan, y el segundo juicio solo aplica a las corridas repetidas. La corrida 2 usa el procesador sin modificar
+  (sin cambios de energia ni de frecuencia); la fraccion marcada se informa por etapa. `evaluate` ordena los trabajos
+  por instancia y semilla con las estrategias seguidas, para que un cambio de frecuencia no recaiga sobre una sola.
