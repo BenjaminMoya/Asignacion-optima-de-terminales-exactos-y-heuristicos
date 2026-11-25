@@ -1,38 +1,35 @@
-"""Instancias OFICIALES (V9c, sec. 5.3 y Anexo A). No se genera ni se reutiliza ningun otro dato.
+"""Instancias del experimento (V9c, sec. 5.3 y Anexo A; DECISIONES_DISENO_V9c.md, D26, D34 y D35).
 
-- BPP: BPPLIB / Falkenauer, solo tripletas (Falkenauer_T, optimo conocido n/3): t120 (entrenamiento), t60 (validacion)
-  y t249 (prueba). Misma estructura y dificultad entre particiones (cambio de V9c 5.3: la clase U de V8 era tan facil que
-  la asignacion aprendida no transferia a las tripletas).
-- PFSP: Taillard (1993). `flowshop2.txt` publica las semillas de tiempos; la matriz se regenera con el generador oficial
-  (verificado contra la matriz de control del propio archivo). ta041-050 = 50x10 (entrenamiento), ta021-030 = 20x20
-  (validacion), ta051-060 = 50x20 y ta071-080 = 100x10 (prueba).
+- Entrenamiento y validacion: instancias OFICIALES, repartidas al azar (semilla fija) DENTRO de cada clase, de modo que
+  ambas particiones provienen de la misma distribucion de tamanos (D26). Las oficiales que sobran no se usan.
+  - BPP: tripletas de Falkenauer (BPPLIB, Falkenauer_T; optimo conocido n/3): t60, t120 y t249.
+  - PFSP: Taillard (1993) 20x10, 20x20, 50x10, 50x20, 100x10 y 100x20. `flowshop2.txt` publica las semillas de tiempos;
+    la matriz se regenera con el generador oficial (verificado contra la matriz de control del propio archivo).
+- Prueba: instancias NUEVAS, nunca observadas, generadas una sola vez con semillas derivadas de una regla publica
+  (src/core/testgen.py; D34 y D35).
 - Referencias del gap: solo las de la etapa `bks` de la corrida vigente (`results/<perfil>/bks/`), ver `src/core/bks.py`.
 """
 from __future__ import annotations
 
 import hashlib
+import random
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 
-from src.config import OFFICIAL
+from src.config import OFFICIAL, load
 from src.core.instance import BPPInstance, PFSPInstance, gen_taillard, parse_bpp
 
-__all__ = ["OFFICIAL", "BPP_CLASSES", "PFSP_CLASSES", "PARTITION", "sha256", "taillard_seeds", "load_bpp", "load_pfsp",
-           "load_official", "partition_of", "instances", "manifest", "load_bks"]
+__all__ = ["OFFICIAL", "BPP_CLASSES", "PFSP_CLASSES", "sha256", "taillard_seeds", "load_bpp", "load_pfsp",
+           "load_official", "partition_of", "partitions", "instances", "interleave", "manifest", "load_bks"]
 
 FALK = OFFICIAL / "BPPLIB/1_Falkenauer/Falkenauer"
-BPP_CLASSES = {  # clase -> (carpeta, prefijo, particion)
-    "t120": (FALK / "Falkenauer_T", "Falkenauer_t120_", "train"),
-    "t60": (FALK / "Falkenauer_T", "Falkenauer_t60_", "val"),
-    "t249": (FALK / "Falkenauer_T", "Falkenauer_t249_", "test"),
-}
+BPP_CLASSES = {k: (FALK / "Falkenauer_T", f"Falkenauer_{k}_") for k in ("t60", "t120", "t249")}   # clase -> (carpeta, prefijo)
 PFSP_FILE = OFFICIAL / "PFSP/flowshop2.txt"
-PFSP_CLASSES = {"50x10": (range(41, 51), "train"), "20x20": (range(21, 31), "val"),
-                "50x20": (range(51, 61), "test"), "100x10": (range(71, 81), "test")}
-PARTITION = {"bpp": {k: v[2] for k, v in BPP_CLASSES.items()},
-             "pfsp": {k: v[1] for k, v in PFSP_CLASSES.items()}}
+PFSP_CLASSES = {"20x10": range(11, 21), "20x20": range(21, 31), "50x10": range(41, 51), "50x20": range(51, 61),
+                "100x10": range(71, 81), "100x20": range(81, 91)}
 EXTRA_FILES = ("PFSP/best_lb_up.txt", "PFSP/20261004 Better solutions PFSP v12.pdf")
 
 
@@ -54,52 +51,93 @@ def taillard_seeds(path: Path = PFSP_FILE) -> dict[str, tuple[int, int, int]]:
     return out
 
 
-def load_bpp() -> list[BPPInstance]:
+@lru_cache(maxsize=1)
+def load_bpp() -> tuple[BPPInstance, ...]:
+    """Todas las tripletas oficiales de las clases usadas (20 por clase)."""
     out = []
-    for klass, (folder, prefix, _) in BPP_CLASSES.items():
+    for klass, (folder, prefix) in BPP_CLASSES.items():
         for f in sorted(folder.glob(prefix + "*.txt")):
-            n = int(klass[1:])
-            out.append(parse_bpp(f, klass=klass, known_opt=n // 3 if klass[0] == "t" else None))
-    return out
+            out.append(parse_bpp(f, klass=klass, known_opt=int(klass[1:]) // 3))
+    return tuple(out)
 
 
-def load_pfsp() -> list[PFSPInstance]:
+@lru_cache(maxsize=1)
+def load_pfsp() -> tuple[PFSPInstance, ...]:
+    """Todas las instancias oficiales de Taillard de las clases usadas (10 por clase)."""
     seeds, out = taillard_seeds(), []
-    for klass, (ids, _) in PFSP_CLASSES.items():
+    for klass, ids in PFSP_CLASSES.items():
         for i in ids:
             name = f"ta{i:03d}"
             n, m, seed = seeds[name]
-            inst = gen_taillard(n, m, seed, name=name)
-            out.append(PFSPInstance(inst.name, inst.p, klass=klass))
-    return out
+            out.append(PFSPInstance(name, gen_taillard(n, m, seed, name=name).p, klass=klass))
+    return tuple(out)
 
 
-def load_official(per_class: int | None = None):
-    """Todas las instancias oficiales de ambos dominios (o las `per_class` primeras de cada clase)."""
-    insts = load_bpp() + load_pfsp()
-    if per_class is None:
-        return insts
-    seen, out = {}, []
-    for i in insts:
-        seen[i.klass] = seen.get(i.klass, 0) + 1
-        if seen[i.klass] <= per_class:
-            out.append(i)
+def load_official() -> list:
+    return list(load_bpp()) + list(load_pfsp())
+
+
+@lru_cache(maxsize=1)
+def partitions() -> dict[str, dict[str, list[str]]]:
+    """{dominio: {'train': [...], 'val': [...], 'unused': [...]}} de las instancias oficiales (D26).
+
+    Dentro de cada clase, los nombres ordenados se barajan con random.Random("<semilla>|<dominio>|<clase>") (siembra
+    determinista por SHA-512 en CPython) y se toman los primeros `train`, luego `val`; el resto no se usa.
+    """
+    p = load()["partition"]
+    out = {}
+    for dom, insts in (("bpp", load_bpp()), ("pfsp", load_pfsp())):
+        k = p["per_class"][dom]
+        parts = {"train": [], "val": [], "unused": []}
+        for klass in sorted({i.klass for i in insts}):
+            names = sorted(i.name for i in insts if i.klass == klass)
+            random.Random(f"{p['seed']}|{dom}|{klass}").shuffle(names)
+            parts["train"] += names[:k["train"]]
+            parts["val"] += names[k["train"]:k["train"] + k["val"]]
+            parts["unused"] += names[k["train"] + k["val"]:]
+        out[dom] = parts
     return out
 
 
 def partition_of(inst) -> str:
-    return PARTITION[inst.domain][inst.klass]
+    """Particion de una instancia: 'test' para las nuevas (testgen), si no la de `partitions()`."""
+    if inst.name.startswith("new_"):
+        return "test"
+    return next(k for k, v in partitions()[inst.domain].items() if inst.name in v)
+
+
+def interleave(insts: list) -> list:
+    """Orden ronda por clase (c1[0], c2[0], ..., c1[1], ...): cualquier prefijo queda estratificado por clase."""
+    by: dict[str, list] = {}
+    for i in insts:
+        by.setdefault(i.klass, []).append(i)
+    cols = [sorted(v, key=lambda i: i.name) for _, v in sorted(by.items())]
+    return [c[k] for k in range(max(map(len, cols), default=0)) for c in cols if k < len(c)]
 
 
 def instances(domain: str, partition: str, per_class: int | None = None) -> list:
-    """Instancias oficiales de un dominio y una particion (las `per_class` primeras de cada clase si se indica)."""
-    return [i for i in load_official(per_class) if i.domain == domain and partition_of(i) == partition]
+    """Instancias de un dominio y una particion, en orden ronda por clase (las `per_class` primeras de cada clase)."""
+    if partition == "test":
+        from src.core.testgen import new_instances
+        pool = new_instances(domain)
+    else:
+        names = set(partitions()[domain][partition])
+        pool = [i for i in load_official() if i.domain == domain and i.name in names]
+    if per_class is not None:
+        seen: dict[str, int] = {}
+        keep = []
+        for i in sorted(pool, key=lambda i: i.name):
+            seen[i.klass] = seen.get(i.klass, 0) + 1
+            if seen[i.klass] <= per_class:
+                keep.append(i)
+        pool = keep
+    return interleave(pool)
 
 
 def manifest() -> dict[str, str]:
     """SHA-256 de cada archivo oficial usado: instancias de BPP, generador de Taillard, tabla de cotas y PDF de verificacion."""
     files = [PFSP_FILE] + [OFFICIAL / f for f in EXTRA_FILES if (OFFICIAL / f).exists()]
-    for folder, prefix, _ in BPP_CLASSES.values():
+    for folder, prefix in BPP_CLASSES.values():
         files += sorted(folder.glob(prefix + "*.txt"))
     return {str(f.relative_to(OFFICIAL)).replace("\\", "/"): sha256(f) for f in files}
 

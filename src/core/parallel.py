@@ -73,6 +73,7 @@ def run_jobs(fn: Callable, jobs: list, key: Callable, workers: int, clock_cfg: d
             if line.strip():
                 r = json.loads(line)
                 done[r["key"]] = r
+    rerun: set[str] | None = None
     for attempt in (0, 1):
         todo = [j for j in jobs if key(j) not in done]
         if not todo:
@@ -89,13 +90,18 @@ def run_jobs(fn: Callable, jobs: list, key: Callable, workers: int, clock_cfg: d
         if f:
             f.close()
         bad = _off_canary(done.values(), tol)
+        if rerun is not None:                         # el segundo juicio solo aplica a las corridas repetidas
+            bad = [k for k in bad if k in rerun]
         if not bad or attempt == 1:
             for k in bad:
                 done[k]["canary_flag"] = True
             if bad:
                 log(f"  ADVERTENCIA: {len(bad)} corridas con canario fuera de +-{tol:.0%} tras repetir; quedan marcadas")
+            if ckpt:                                  # D30: el informe agrega la fraccion marcada de cada etapa
+                Path(ckpt).with_suffix(".flags.json").write_text(json.dumps(dict(n=len(jobs), flagged=len(bad))), encoding="utf8")
             break
         log(f"  {len(bad)} corridas en bloques con canario fuera de +-{tol:.0%}: se repiten una vez")
+        rerun = set(bad)
         for k in bad:
             done.pop(k)
         if ckpt:
@@ -110,8 +116,14 @@ def _off_canary(rows: Iterable[dict], tol: float) -> list[str]:
     El regimen es la mediana de los canarios del proceso durante el lote (no la medicion al arrancar, que ocurre mientras
     los demas procesos se inician y la frecuencia turbo cambia: alli se observaron desvios de hasta +17 % que no son
     anomalias). Asi el canario detecta perturbaciones transitorias, que son las que invalidan una medicion.
+    Un proceso con menos de 3 bloques no tiene regimen estimable (con 1 bloque su desvio relativo es 0 por construccion
+    y rebajaria el umbral del lote): no aporta al umbral ni se juzga.
     """
     rows = [r for r in rows if "pid" in r]
+    n_blocks: dict = {}
+    for r in rows:
+        n_blocks.setdefault(r["pid"], set()).add(r["block"])
+    rows = [r for r in rows if len(n_blocks[r["pid"]]) >= 3]
     dev = {(r["pid"], r["block"]): r["canary_dev"] for r in rows}
     med = {}
     for (pid, _), v in dev.items():

@@ -45,6 +45,8 @@ class Ctx:
             rj.write_text(json.dumps(dict(config_hash=self.cfg.hash, run_id=self.cfg.hash[:10], profile=self.cfg.profile,
                                           created=datetime.now().isoformat(timespec="seconds"), config=self.cfg.data),
                                      indent=1, default=str), encoding="utf8")
+        from src.core import testgen
+        testgen.SELECTION_FILE = out / "data" / "pfsp_test_selection.json"     # seleccion de la prueba PFSP (etapa data)
         return self
 
     # --- registro --------------------------------------------------------------------

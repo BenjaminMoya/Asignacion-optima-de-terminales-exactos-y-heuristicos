@@ -16,7 +16,21 @@ import numpy as np
 from scipy import stats
 
 __all__ = ["holm", "signflip_test", "bca_interval", "bca_upper_p", "iut_p", "rank_biserial_paired", "wilcoxon_p", "t_upper_p",
-           "bootstrap_ci", "power_noninferiority", "friedman_permutation"]
+           "bootstrap_ci", "power_noninferiority", "friedman_permutation", "perm_two_sample"]
+
+
+def perm_two_sample(a, b, n_mc: int = 10_000, seed: int = 0) -> float:
+    """p-valor bilateral de la prueba de permutacion de dos muestras independientes sobre la diferencia de medias
+    (Monte Carlo; (hits + 1) / (n_mc + 1))."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    x, na = np.r_[a, b], len(a)
+    obs = abs(a.mean() - b.mean())
+    rng = np.random.default_rng(seed)
+    hits = 0
+    for _ in range(n_mc):
+        p = rng.permutation(x)
+        hits += abs(p[:na].mean() - p[na:].mean()) >= obs - 1e-12
+    return (hits + 1) / (n_mc + 1)
 
 
 def holm(p: list[float]) -> list[float]:

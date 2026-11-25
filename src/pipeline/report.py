@@ -23,6 +23,13 @@ def _md(df: pd.DataFrame, nd: int = 3) -> str:
     return df.round(nd).to_markdown(index=False) if df is not None and len(df) else "(sin datos)"
 
 
+def _by_class(b: pd.DataFrame | None) -> pd.DataFrame | None:
+    if b is None or "klass" not in b:
+        return None
+    m = b.groupby(["klass", "group"])[["cpu", "gap"]].mean()
+    return (m.cpu.round(3).astype(str) + " / " + m.gap.round(2).astype(str)).unstack("group").reset_index()
+
+
 def run(ctx: Ctx) -> None:
     out, cv = ctx.cfg.out / "figures", ctx.cfg["curves"]
     o5 = ctx.cfg["oe5"]
@@ -70,14 +77,23 @@ def run(ctx: Ctx) -> None:
         qual |= q
     for k, v in qual.items():
         if k.startswith(("C1_", "C1b", "C2", "C3", "C4")):
-            ctx.gate("report", f"suavidad_{k}", v["ok"], f"{v['n_distinct']} valores distintos; salto maximo {v['max_step_frac']:.1%} del rango")
+            # C4 es informativa (D29): su eje son semillas discretas y su forma la fija t_(n-1)/raiz(n), no un proceso de busqueda
+            ctx.gate("report", f"suavidad_{k}", None if k.startswith("C4") else v["ok"],
+                     f"{v['n_distinct']} valores distintos; salto maximo {v['max_step_frac']:.1%} del rango")
+    # D30: fraccion de corridas marcadas por el canario en cada etapa
+    for f in sorted(ctx.cfg.out.rglob("*.flags.json")):
+        x = json.loads(f.read_text(encoding="utf8"))
+        frac = x["flagged"] / max(x["n"], 1)
+        ctx.gate("report", f"canario_{f.parent.name}_{f.name.split('.')[0]}", bool(frac <= ctx.cfg["canary_flag_max"]),
+                 f"{x['flagged']}/{x['n']} corridas marcadas tras repetir ({frac:.1%}; maximo {ctx.cfg['canary_flag_max']:.0%})")
     # --- informe
     g = ctx.gates()
     md += [f"# Informe de experimentacion (perfil `{ctx.cfg.profile}`, configuracion `{ctx.cfg.hash[:10]}`)", ""]
     if ctx.cfg.profile == "quick":
         md += ["> **Perfil de humo: estos resultados NO son experimentales.** Solo validan que el flujo corre de punta a punta.", ""]
-    md += ["> **Contrastes exploratorios.** La particion de prueba ya se observo en una corrida preliminar (V9c 3.3); "
-           "los p-valores se informan sin caracter confirmatorio.", "",
+    md += ["> **Prueba con instancias nuevas (D34, D35).** Ninguna instancia de prueba influyo en las decisiones de diseno; "
+           "el protocolo no fue preregistrado, por lo que los p-valores se informan como evaluacion sobre datos no vistos, "
+           "no como contraste confirmatorio.", "",
            f"Reloj: modo `{env['clock_mode']}` (desviacion maxima de calibracion {env['calibration_worst_dev']:.2%}); "
            f"b_min = {1e3 * env['b_min']:.1f} ms; {len(env['theta'])} niveles de presupuesto; commit `{env['versions'].get('git_commit', '?')[:10]}`.", "",
            "## Compuertas de aceptacion", "",
@@ -112,11 +128,12 @@ def run(ctx: Ctx) -> None:
         md += ["## OE5: H1 (asignacion, prueba)", ""]
         for d in doms:
             t = h1t[d]
-            cols = [c for c in ["alt", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "rank_biserial", "p_cost", "p_cost_wilcoxon",
+            cols = [c for c in ["alt", "type", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "rank_biserial", "p_cost", "p_cost_wilcoxon",
                                 "p_cost_par", "frac_par_ties", "p_cost_integral",
-                                "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j", "p_holm", "conclusion", "note"] if c in t]
+                                "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j", "p_holm", "p_integral_holm", "conclusion", "note"] if c in t]
             md += [f"### {d.upper()}", "", _md(t[cols], 4), "", "Potencia (validacion):", "", _md(_read(ctx, "oe5", f"power_{d}.csv")), "",
-                   "Medias por estrategia (CPU en s, gap en %, PAR en s, integral primal en %):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), ""]
+                   "Medias por estrategia (CPU en s, gap en %, PAR en s, integral primal en %):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), "",
+                   "Por clase de tamano (descriptivo, D33; CPU en s / gap en %):", "", _md(_by_class(_read(ctx, "oe5", f"h1_blocks_{d}.csv"))), ""]
         md += [f"![F07](figures/{figs['F07']})", f"![C3](figures/{figs['C3']})", "", "## OE5: H2 (evaluacion)", "",
                _md(pd.concat([_read(ctx, "oe5", f"h2_tests_{d}.csv") for d in doms]), 4), "",
                f"![F08](figures/{figs['F08']})", f"![C1](figures/{figs['C1']})", f"![C1b](figures/{figs['C1b']})",

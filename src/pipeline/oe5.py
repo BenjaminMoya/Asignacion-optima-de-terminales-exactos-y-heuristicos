@@ -15,7 +15,7 @@ import random
 import numpy as np
 import pandas as pd
 
-from src.core.official import instances
+from src.core.official import instances, load_bks
 from src.core.parallel import run_jobs
 from src.evaluation.population import entry, gp_search, strategies
 from src.evaluation.racing import full_ranking, replicate
@@ -89,6 +89,14 @@ def run(ctx: Ctx) -> None:
         h1 = h1_tests(blocks, coincide, o5["delta_pp"], o5["alpha"], o5["delta_sensitivity"], perm_kw, o5["bca_boot"])
         h1["tests"].assign(domain=dom).to_csv(ctx.cfg.path("oe5", f"h1_tests_{dom}.csv"), index=False)
         h1["means"].to_csv(ctx.cfg.path("oe5", f"h1_means_{dom}.csv"))
+        if dom == "pfsp":            # D35: sensibilidad con la cota inferior de Taillard como referencia del gap
+            lb = load_bks(ctx.cfg.out / "bks").set_index("name").lower.astype(float)
+            g_lb = gt.assign(gap=100 * (gt.cost - gt.instance.map(lb)) / gt.instance.map(lb))
+            h1lb = h1_tests(strategy_blocks(g_lb, gof, pb, tau, factor), coincide, o5["delta_pp"], o5["alpha"], o5["delta_sensitivity"],
+                            perm_kw, o5["bca_boot"])["tests"]
+            h1lb.assign(domain=dom, reference="cota inferior").to_csv(ctx.cfg.path("oe5", f"h1_tests_lb_{dom}.csv"), index=False)
+            ctx.gate("oe5", "h1_pfsp_sensibilidad_cota_inferior", None, "; ".join(
+                f"{x.alt}: {x.conclusion}" for x in h1lb.itertuples() if x.evaluable))
         # anytime por estrategia (C3) y descriptivo de la posicion
         anyt = gt[["tree", "instance", "seed", "cum", "gaps"]].assign(group=gt.tree.map(gof))
         anyt.to_json(ctx.cfg.path("oe5", f"anytime_{dom}.json"), orient="records")
@@ -117,10 +125,12 @@ def run(ctx: Ctx) -> None:
         strata = gd.groupby("instance").gap.mean().to_dict()
         calib = float(pd.read_parquet(ctx.cfg.out / "oe4" / f"matrix_{dom}.parquet").query("tree in @ids").cpu.sum())
         rc = racing_cfg[dom]
+        # H2 usa `design_seeds` replicas; las curvas C1 y C2 usan `curves.design_replicas` (D28): las primeras coinciden
         reps, curves = [], []
-        for s in range(o4["design_seeds"]):
+        for s in range(max(o4["design_seeds"], ctx.cfg["curves"]["design_replicas"])):
             x, c = replicate(gd, ids, pbc, strata, rc["t_first"], rc["alpha"], s, o4["top_k"], full)
-            reps.append(x)
+            if s < o4["design_seeds"]:
+                reps.append(x)
             curves.append(c)
         design = pd.DataFrame(reps)
         design["calib_share"] = calib / len(design)
@@ -142,9 +152,10 @@ def run(ctx: Ctx) -> None:
         summary[dom] = dict(h1=h1["tests"].to_dict("records"), h2=h2, coincide=coincide, c_profile=c_prof, saving_per_design=saving,
                             n_eq=n_eq, friedman=h1["friedman"])
         for t in h1["tests"].itertuples():
+            pi = f"; integral primal Holm {t.p_integral_holm:.4f}" if t.type == "compromiso" else ""
             ctx.gate("oe5", f"h1_{dom}_{t.alt}", None if not t.evaluable else bool(t.p_holm < o5["alpha"]),
-                     t.note if not t.evaluable else f"p_costo {t.p_cost:.4f}, p_calidad {t.p_quality:.4f}, p_j {t.p_j:.4f}, "
-                     f"Holm {t.p_holm:.4f} ({t.conclusion}); media D {t.mean_D:.3f}, media E {t.mean_E:.3f} pp")
+                     t.note if not t.evaluable else f"{t.type}: p_costo {t.p_cost:.4f}, p_calidad {t.p_quality:.4f}, p_j {t.p_j:.4f}, "
+                     f"Holm {t.p_holm:.4f}{pi} ({t.conclusion}); media D {t.mean_D:.3f}, media E {t.mean_E:.3f} pp")
         ctx.gate("oe5", f"h2_{dom}", bool(h2["p"] < o5["alpha"]), f"razon media {h2['mean_ratio']:.3f} (ahorro {h2['saving']:.1%}), "
                  f"p_ahorro {h2['p_saving']:.4f}; regret medio {h2['mean_regret_pp']:.3f} pp, p_calidad {h2['p_quality']:.4f}; "
                  f"p {h2['p']:.4f} ({h2['conclusion']})")

@@ -4,9 +4,9 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from src.statistical.hypotheses import h1_tests, h2_tests
-from src.statistical.stats_utils import (bca_interval, bca_upper_p, holm, iut_p, power_noninferiority, rank_biserial_paired,
-                                         signflip_test)
+from src.statistical.hypotheses import classify, h1_tests, h2_tests
+from src.statistical.stats_utils import (bca_interval, bca_upper_p, holm, iut_p, perm_two_sample, power_noninferiority,
+                                         rank_biserial_paired, signflip_test)
 
 KW = dict(exact_max_n=20, n_mc=5000)
 
@@ -54,6 +54,22 @@ def test_h1_detects_cheaper_optimum_and_excludes_coincidences():
     assert not t.loc["todo_heuristico", "evaluable"] and t.loc["todo_heuristico", "conclusion"] == "no evaluable"
     assert (t.loc[["uniforme", "aleatoria", "todo_exacto"], "conclusion"] == "se rechazan ambas H0").all()
     assert t.p_holm.notna().sum() == 3
+    assert (t.loc[["uniforme", "aleatoria", "todo_exacto"], "type"] == "domina").all()
+
+
+def test_h1_classification_d31():
+    t = pd.DataFrame(dict(alt=["a", "b", "c", "d", "e"], evaluable=True, p_holm=[.01, .9, .9, .9, .9],
+                          mean_D=[1, -1, 1, -1, 1], mean_E=[-1, 1, 1, -1, -1], p_cost_integral=[0, 0, .001, .4, 0]))
+    classify(t, .05)
+    assert t.type.tolist() == ["domina", "dominada", "compromiso", "compromiso", "sin evidencia"]
+    assert np.allclose(t.p_integral_holm[2:4], [.002, .4])
+    assert t.conclusion[2] == "compromiso: integral primal favorece a la optima" and "no favorece" in t.conclusion[3]
+
+
+def test_perm_two_sample():
+    rng = np.random.default_rng(5)
+    a, b = rng.normal(0, 1, 7), rng.normal(0, 1, 20)
+    assert perm_two_sample(a, b, 2000) > .05 and perm_two_sample(a + 3, b, 2000) < .01
 
 
 def test_h2_saving_and_regret():

@@ -7,7 +7,8 @@ H1 (asignacion), para cada alternativa j en {uniforme, aleatoria, todo_exacto, t
   Costo:   H0 mu_D <= 0 vs H1 mu_D > 0, permutacion por cambio de signo unilateral (sensibilidad: Wilcoxon).
   Calidad: H0 mu_E >= delta vs H1 mu_E < delta, cota superior BCa al 95 % (sensibilidad: t de Student; delta en 0,25 y 1,0).
   Decision: p_j = max(p_costo, p_calidad) (union-interseccion) y Holm sobre los p_j evaluables. Si la optima coincide con
-  j, el contraste no es evaluable y se excluye de Holm.
+  j, el contraste no es evaluable y se excluye de Holm. Cada comparacion se clasifica (D31: domina, dominada, compromiso,
+  sin evidencia) y los compromisos se resuelven con la integral primal (ver `classify`).
 H2 (evaluacion), para cada replica de diseno s: r_s = C_carrera / C_completa y g_s = G_prueba(racing) - G_prueba(completa).
   Ahorro:  H0 mu_r >= 0,70 vs H1 mu_r < 0,70, permutacion de una muestra sobre r_s - 0,70 (sensibilidad: Wilcoxon).
   Calidad: H0 mu_g >= delta vs H1 mu_g < delta, cota superior BCa. p = max de ambos.
@@ -21,7 +22,7 @@ from src.evaluation.runner import par_cost, primal_integral
 from src.statistical.stats_utils import (bca_interval, bca_upper_p, bootstrap_ci, friedman_permutation, holm, iut_p,
                                          rank_biserial_paired, signflip_test, t_upper_p, wilcoxon_p)
 
-__all__ = ["STRATS", "ALTS", "strategy_blocks", "h1_tests", "h2_tests"]
+__all__ = ["STRATS", "ALTS", "strategy_blocks", "h1_tests", "classify", "h2_tests"]
 
 STRATS = ("optima", "uniforme", "aleatoria", "todo_exacto", "todo_heuristico")
 ALTS = STRATS[1:]
@@ -63,11 +64,37 @@ def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, s
     t["p_holm"] = np.nan
     if ev.any():
         t.loc[ev, "p_holm"] = holm(t.loc[ev, "p_j"].tolist())
-    t["conclusion"] = np.where(~ev, "no evaluable", np.where(t.p_holm < alpha, "se rechazan ambas H0", "no se rechaza"))
+    classify(t, alpha)
     refs = blocks[~blocks.group.isin(STRATS)].groupby("group")[["cpu", "gap", "par", "pint"]].mean()
     stat, p = friedman_permutation(cost[[c for c in STRATS if c in cost]].dropna(axis=1))
     return dict(tests=t, refs=refs, friedman=dict(stat=stat, p=p, n_blocks=len(cost)),
                 means=blocks.groupby("group")[["cpu", "gap", "par", "pint"]].mean())
+
+
+def classify(t: pd.DataFrame, alpha: float) -> pd.DataFrame:
+    """D31: tipo de cada comparacion y desempate por integral primal en los compromisos (in situ).
+
+    - domina: se rechazan ambas H0 de la IUT (Holm).
+    - dominada: la alternativa es mas barata (media D < 0) y la optima no es mejor (media E >= 0).
+    - compromiso: efectos opuestos (optima mas barata y peor, o mas cara y mejor). Se resuelve con la prueba de
+      permutacion pareada unilateral sobre la integral primal (p_cost_integral), con Holm entre los compromisos.
+    - sin evidencia: los efectos favorecen a la optima, pero la IUT no rechaza.
+    """
+    t["type"], t["p_integral_holm"] = "no evaluable", np.nan
+    ev = t.evaluable.astype(bool)
+    for i in t.index[ev]:
+        D, E = t.at[i, "mean_D"], t.at[i, "mean_E"]
+        t.at[i, "type"] = ("domina" if t.at[i, "p_holm"] < alpha else "dominada" if D < 0 and E >= 0
+                           else "compromiso" if (D > 0) == (E > 0) else "sin evidencia")
+    comp = t.type == "compromiso"
+    if comp.any():
+        t.loc[comp, "p_integral_holm"] = holm(t.loc[comp, "p_cost_integral"].fillna(1.0).tolist())
+    t["conclusion"] = [("no evaluable" if ty == "no evaluable" else "se rechazan ambas H0" if ty == "domina"
+                        else "la alternativa domina" if ty == "dominada"
+                        else f"compromiso: integral primal {'favorece a la optima' if pi < alpha else 'no favorece a la optima'}"
+                        if ty == "compromiso" else "no se rechaza")
+                       for ty, pi in zip(t["type"], t["p_integral_holm"])]
+    return t
 
 
 def h2_tests(design: pd.DataFrame, delta: float, alpha: float, threshold: float, sens_thresholds, perm_kw: dict,

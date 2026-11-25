@@ -49,7 +49,7 @@ def _band(ax, agg, color, label, stat: str = "median"):
 
 def _flag(ax, q: dict):
     if not q["ok"]:
-        ax.text(.98, .97, "convergencia abrupta", transform=ax.transAxes, ha="right", va="top", fontsize=7, color=C["red"])
+        ax.text(1, 1.01, "convergencia abrupta", transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color=C["red"])
 
 
 # --- Perfilado ---------------------------------------------------------------------------
@@ -184,13 +184,14 @@ def fig_h1(blocks: dict, tests: dict, delta: float, out: Path) -> str:
             if j in t.index and t.loc[j, "evaluable"]:
                 ax.errorbar(k + .3, t.loc[j, "mean_D"], yerr=[[t.loc[j, "mean_D"] - t.loc[j, "D_ci_lo"]], [t.loc[j, "D_ci_hi"] - t.loc[j, "mean_D"]]],
                             fmt="D", color="k", ms=4, capsize=3)
-                ax.text(k, ax.get_ylim()[1] if k else 0, f"Holm p={t.loc[j, 'p_holm']:.3g}", fontsize=6, ha="center", va="bottom")
+                ax.text(k, 0.98, f"{t.loc[j, 'type'] if 'type' in t else ''}\nHolm p={t.loc[j, 'p_holm']:.3g}", fontsize=6,
+                        ha="center", va="top", transform=ax.get_xaxis_transform())
             else:
                 ax.text(k, 0, "coincide", fontsize=7, ha="center", color=C["grey"])
         ax.axhline(0, color="k", lw=.8)
         ax.set_xticks(range(4), ["uniforme", "aleatoria", "todo exacto", "todo heur."])
         ax.set_ylabel("D_j = C_j - C_optima (CPU consumido, s)")
-        ax.set_title(f"{dom.upper()}: costo (diferencias por instancia; rombo = media e IC BCa)")
+        ax.set_title(f"{dom.upper()}: costo")
         ax = axes[1][c]
         for k, j in enumerate(["uniforme", "aleatoria", "todo_exacto", "todo_heuristico"]):
             if j in t.index and t.loc[j, "evaluable"]:
@@ -201,9 +202,10 @@ def fig_h1(blocks: dict, tests: dict, delta: float, out: Path) -> str:
         ax.axhline(0, color="k", lw=.6)
         ax.set_xticks(range(4), ["uniforme", "aleatoria", "todo exacto", "todo heur."])
         ax.set_ylabel("E_j = G_optima - G_j (pp)")
-        ax.set_title("calidad: media y cota superior BCa al 95 % (no inferior si queda bajo delta)")
+        ax.set_title(f"{dom.upper()}: calidad")
         ax.legend(fontsize=7)
-    fig.suptitle("H1 (exploratorio, particion de prueba)", y=1.01)
+    fig.suptitle("H1 en prueba. Arriba: diferencias de CPU por instancia (rombo = media e IC BCa). Abajo: media de E y cota\n"
+                 "superior BCa al 95 % (no inferior si queda bajo delta). Etiqueta = tipo de comparacion (D31) y p de Holm", y=1.03)
     return _save(fig, out, "F07_H1")
 
 

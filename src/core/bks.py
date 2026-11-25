@@ -149,17 +149,21 @@ def parse_taillard_bounds(path: Path) -> dict[str, tuple[int, int]]:
     return out
 
 
-def pdf_improved_taillard(pdf: Path) -> tuple[set[str], set[str]]:
-    """(instancias de Taillard con mejora reportada, instancias de Taillard mencionadas) en el informe de Brunner."""
+def pdf_improved_taillard(pdf: Path) -> tuple[dict[str, int], set[str]]:
+    """({instancia de Taillard: makespan mejorado reportado}, instancias mencionadas) en el informe de Brunner."""
     from pypdf import PdfReader
     text = "\n".join(p.extract_text() or "" for p in PdfReader(str(pdf)).pages)
-    improved = {f"ta{int(n):03d}" for n in re.findall(r"\bTa(\d{3})\s*\(\s*cost", text)}
+    improved = {f"ta{int(n):03d}": int(c) for n, c in re.findall(r"\bTa(\d{3})\s*\(\s*cost\s*:?\s*(\d+)", text)}
     mentioned = {f"ta{int(n):03d}" for n in re.findall(r"\b[Tt]a(\d{3})\b", text)}
     return improved, mentioned
 
 
 def pfsp_bks_table(names: list[str], table: Path, pdf: Path, expected_open: list[str]) -> pd.DataFrame:
-    """Referencias de PFSP validadas. Lanza ValueError si alguna verificacion falla (no hay alternativa: plan 1.3)."""
+    """Referencias de PFSP validadas. Lanza ValueError si alguna verificacion falla (no hay alternativa: plan 1.3).
+
+    `expected_open` lista las abiertas de todas las clases; se compara con las abiertas entre `names`. Con el PDF, cada
+    mejora reportada para una instancia del proyecto debe estar ya incorporada en la tabla (cota superior <= mejora).
+    """
     if not table.exists():
         raise ValueError(f"falta {table} (fuente [5] del informe de Brunner); no hay referencia alternativa para PFSP")
     b = parse_taillard_bounds(table)
@@ -170,16 +174,37 @@ def pfsp_bks_table(names: list[str], table: Path, pdf: Path, expected_open: list
     if bad:
         raise ValueError(f"lower > upper en {bad}")
     opened = sorted(n for n in names if b[n][0] < b[n][1])
-    if opened != sorted(expected_open):
+    if opened != sorted(set(expected_open) & set(names)):
         raise ValueError(f"instancias abiertas {opened} distintas de las esperadas {sorted(expected_open)}: revisar a mano")
     if pdf.exists():
         improved, mentioned = pdf_improved_taillard(pdf)
-        clash = sorted(set(names) & improved)
-        if clash:
-            raise ValueError(f"el informe de Brunner reporta mejoras para {clash}: actualizar la tabla antes de seguir")
-        check = "sin mejoras para las instancias del proyecto"
+        stale = sorted(n for n in names if n in improved and b[n][1] > improved[n])
+        if stale:
+            raise ValueError(f"el informe de Brunner reporta mejoras no incorporadas en la tabla para {stale}: actualizarla")
+        inc = sorted(n for n in names if n in improved)
+        check = (f"mejoras del informe ya incorporadas en la tabla ({', '.join(inc)})" if inc
+                 else "sin mejoras para las instancias del proyecto")
     else:                      # los valores vienen de la tabla; la falta del PDF se reporta como compuerta no cumplida
         mentioned, check = set(), "no realizada: falta el PDF"
     return pd.DataFrame([dict(name=n, value=b[n][1], lower=b[n][0], proved=b[n][0] == b[n][1],
                               source="Taillard best_lb_up.txt", pdf_mentions=n in mentioned, pdf_check=check)
                          for n in names])
+
+
+def ig_reference_job(job) -> dict:
+    """Una corrida larga de IG desde NEH (referencia de una instancia de PFSP nueva, D34)."""
+    from src.terminals import make_terminal
+    inst, seconds, seed = job
+    neh = make_terminal("pfsp", "NEH").execute(inst, None, seconds, seed)
+    r = make_terminal("pfsp", "IG").execute(inst, neh.solution, seconds, seed)
+    return dict(name=inst.name, seed=seed, value=int(min(neh.cost, r.cost)))
+
+
+def pfsp_new_table(insts: list, runs: list[dict], seconds: float) -> pd.DataFrame:
+    """Referencias de las instancias nuevas: mejor makespan de las corridas de IG (cota superior) y cota inferior de
+    Taillard (por maquina); proved si coinciden."""
+    best = pd.DataFrame(runs).groupby("name").value.min()
+    n_runs = pd.DataFrame(runs).groupby("name").size()
+    return pd.DataFrame([dict(name=i.name, value=int(best[i.name]), lower=int(i.lower_bound), proved=int(best[i.name]) == i.lower_bound,
+                              source=f"mejor de {n_runs[i.name]} IG de {seconds:g} s (instancia nueva)", pdf_mentions=False,
+                              pdf_check="no aplica") for i in insts])

@@ -50,6 +50,10 @@ def test_off_canary_uses_the_process_regime():
     devs = [0.10, 0.11, 0.10, 0.09, 0.10, 0.11, 0.30, 0.10, 0.10, 0.11]
     rows = [dict(key=f"k{b}", pid=1, block=b, canary_dev=v) for b, v in enumerate(devs)]
     assert _off_canary(rows, 0.03) == ["k5", "k6"]                 # el bloque atipico y el anterior; un nivel +10 % estable no lo es
+    # un proceso de repeticion con un solo bloque (desvio relativo 0 por construccion) no rebaja el umbral del lote
+    noisy = [dict(key=f"a{b}", pid=1, block=b, canary_dev=v) for b, v in enumerate([0, .1, -.1, .08, -.08, .12, -.12])]
+    single = [dict(key=f"s{i}", pid=p, block=0, canary_dev=.2) for i, p in enumerate((2, 3, 4, 5, 6, 7, 8, 9))]
+    assert _off_canary(noisy + single, 0.03) == _off_canary(noisy, 0.03)
 
 
 def test_curves_grid_and_quality():

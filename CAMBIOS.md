@@ -90,3 +90,30 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
   multiplica por 10 hasta que la holgura sea nula en todas las ε alcanzables (verificado, no supuesto).
 
 - **Punto principal (decisión del autor):** `eps_slack` pasa de 1,2 a 1,0 (ε = menor gap alcanzable). Justificación completa en `../Propuestas/DECISIONES_DISENO_V9c.md` (D16).
+
+## Tercera ronda (24-25 nov): corrida completa 2 (D26-D36 de `../Propuestas/DECISIONES_DISENO_V9c.md`)
+- **Particiones (D26, D34):** entrenamiento y validacion = instancias oficiales repartidas al azar dentro de cada clase
+  (semilla `partition.seed`): BPP t60/t120/t249, 7 de entrenamiento y 6 de validacion por clase; PFSP 20x10, 20x20, 50x10,
+  50x20, 100x10 y 100x20, 3 y 3 por clase. Prueba = instancias NUEVAS (`src/core/testgen.py`, nombres `new_*`): 7 tripletas
+  por clase y 4 Taillard por clase, con semillas de la regla publica SHA-256(`partition.test_rule`|dominio|clase|k).
+- **Tripletas nuevas (D35):** estructura de Falkenauer (1996, p. 18); el rango del item grande se estima de los archivos
+  oficiales ([353, 499]) porque estos no siguen el U[380, 490] del articulo.
+- **Prueba PFSP al estilo de Taillard (D35):** 40 candidatas por clase, resolucion breve (1 IG de 5 s desde NEH) y se
+  conservan las 4 de mayor gap frente a la cota inferior (`data/pfsp_screen.csv`, `data/pfsp_test_selection.json`); sin
+  esta seleccion las nuevas eran mas faciles que las oficiales en las 6 clases.
+- **Equivalencia (D35):** etapa `data`, permutacion de dos muestras por clase y descriptor con Holm
+  (`data/equivalence_<dom>.csv`); si difiere se informa, no se regenera. Instancias y SHA-256 en `data/test_instances/` y
+  `data/TEST_INSTANCES.json`.
+- **Referencias de PFSP nuevas:** mejor de 5 IG de 60 s desde NEH; cota inferior de Taillard en `lower`. Sensibilidad de H1
+  con la cota inferior (`oe5/h1_tests_lb_pfsp.csv`).
+- **Verificacion con el informe de Brunner:** ahora exige que cada mejora reportada ya este en la tabla (100x20 la tiene).
+- **B = 5 s (D32):** `budget_per_leaf` 0,625 y `b_max` 2,5 (= B/2).
+- **H1 (D31):** `classify` etiqueta cada comparacion (domina, dominada, compromiso, sin evidencia) y resuelve los
+  compromisos con la integral primal (Holm entre compromisos).
+- **Curvas (D28, D29):** C1 y C2 con 200 replicas reproducidas; la compuerta de C4 es informativa; textos de F07 y de la
+  marca de "convergencia abrupta" sin superposicion.
+- **Canario (D30):** `run_jobs` escribe `<ckpt>.flags.json`; el informe agrega una compuerta por etapa (maximo 10 %).
+- `instances()` devuelve orden ronda por clase: los prefijos (aptitud de GP, perfil de humo) quedan estratificados.
+- **Juicio del canario (D37):** los procesos con menos de 3 bloques (tipicos de la repeticion) ya no rebajan el umbral
+  ni se juzgan, y el segundo juicio solo aplica a las corridas repetidas. La corrida 2 se ejecuta con Turbo Boost
+  desactivado (estado maximo del procesador 99 %).
