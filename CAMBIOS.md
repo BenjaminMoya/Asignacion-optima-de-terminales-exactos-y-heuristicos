@@ -91,6 +91,27 @@ tomadas al implementar, sobre todo donde el plan cambió por lo que mostraron lo
 
 - **Punto principal (decisión del autor):** `eps_slack` pasa de 1,2 a 1,0 (ε = menor gap alcanzable). Justificación completa en `../Propuestas/DECISIONES_DISENO_V9c.md` (D16).
 
+## Cuarta ronda (25 nov): preparación de la corrida completa 3 (D38-D44 de `../Propuestas/DECISIONES_DISENO_V9c.md`, Parte IV)
+Motivo: la corrida 2 resolvió el reloj en modo `coarse` (calibración 4,03 % > 3 %) y su canario resultó inválido en ese modo
+(M.1). Sus resultados se archivaron en `results/corrida2_full/` (no versionado). Cambios:
+- **Canario de pared (D38):** `timing.canary` mide siempre con `perf_counter`; en `coarse` se cuantizaba con el tick de
+  15,625 ms (los `canary_dev` tomaban 2 a 6 valores discretos). Prueba `test_canary_uses_wall_clock_in_any_mode_d38`.
+- **Diagnóstico del reloj (D39):** `scripts/01_diagnose_clock.py` (Fase 0): calibración repetida más ruido del canario de
+  pared; regla de decisión fijada de antemano. No modifica el procesador (D37).
+- **Prueba nueva (D40):** `partition.test_rule` = `tesis-v9c-prueba-c3`; `test_per_class` BPP 20 y PFSP 10 (n = 60 por dominio,
+  elegido con potencia calculada en validación). `testgen` lee la configuración del perfil `full` también en `quick` (comportamiento
+  previo), así que el humo también genera 60 instancias de prueba por dominio. Las pruebas de `test_official.py` ya no fijan
+  24 instancias ni la regla antigua y comprueban que las semillas no coinciden con las de la regla descartada.
+- **H1 (D41):** `h1_tests` añade la no inferioridad en costo con margen δ_c = `oe5.delta_cost_frac` × B (columnas `p_cost_ni`,
+  `p_j_ni`, `p_holm_ni`, `h1_sostenida`, `conclusion_h1`, sensibilidades `p_cost_ni_m<x>`) y la familia `COMPARATORS`
+  (estrategias más referencias externas, con Holm sobre todas). La superioridad estricta y `classify` (D31) quedan como
+  secundarias; con los valores por omisión el comportamiento anterior no cambia. La compuerta `oe5:h1_*` sigue la prueba primaria.
+- **Potencia (D40):** `power_noninferiority(..., shift=)`; el informe agrega `power_obs` (en el efecto observado en validación,
+  informativa), `m_family` y `mean_E_val`. La compuerta conserva el criterio nulo declarado (0,80).
+- **Informe y figura:** nota de transparencia actualizada (ajuste posterior declarado); F07 muestra los ocho comparadores, el
+  margen δ_c y el resultado de H1 con el tipo D31.
+- **Pruebas:** 76 pasan (`pytest tests`), con pruebas nuevas de H1 (D41), potencia con efecto y canario de pared.
+
 ## Tercera ronda (24-25 nov): corrida completa 2 (D26-D36 de `../Propuestas/DECISIONES_DISENO_V9c.md`)
 - **Particiones (D26, D34):** entrenamiento y validacion = instancias oficiales repartidas al azar dentro de cada clase
   (semilla `partition.seed`): BPP t60/t120/t249, 7 de entrenamiento y 6 de validacion por clase; PFSP 20x10, 20x20, 50x10,

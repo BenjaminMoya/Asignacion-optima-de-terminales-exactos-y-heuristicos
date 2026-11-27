@@ -9,6 +9,15 @@ H1 (asignacion), para cada alternativa j en {uniforme, aleatoria, todo_exacto, t
   Decision: p_j = max(p_costo, p_calidad) (union-interseccion) y Holm sobre los p_j evaluables. Si la optima coincide con
   j, el contraste no es evaluable y se excluye de Holm. Cada comparacion se clasifica (D31: domina, dominada, compromiso,
   sin evidencia) y los compromisos se resuelven con la integral primal (ver `classify`).
+
+H1 REFORMULADA (D41, corrida 3; PRIMARIA). La familia de comparadores j incluye las alternativas de estrategia (ALTS) y las
+  referencias externas (REFS: GP libre, solo exacto, solo heuristica, hibrido manual). Para cada j:
+  Costo:   H0 mu_D <= -delta_c  vs  H1 mu_D > -delta_c  (NO inferioridad en costo: la optima no cuesta mas que j en
+           delta_c o mas; delta_c = `delta_cost_frac` x B), permutacion por cambio de signo sobre D + delta_c.
+  Calidad: la misma no inferioridad de E (H0 mu_E >= delta).
+  Decision: p_j_ni = max(p_cost_ni, p_quality) y Holm sobre todos los comparadores evaluables (`p_holm_ni`); H1 se
+  sostiene frente a j si p_holm_ni < alpha. La superioridad estricta en costo (p_cost, p_j, p_holm) y la clasificacion D31
+  pasan a ser SECUNDARIAS: informan la naturaleza de la diferencia y resuelven los compromisos.
 H2 (evaluacion), para cada replica de diseno s: r_s = C_carrera / C_completa y g_s = G_prueba(racing) - G_prueba(completa).
   Ahorro:  H0 mu_r >= 0,70 vs H1 mu_r < 0,70, permutacion de una muestra sobre r_s - 0,70 (sensibilidad: Wilcoxon).
   Calidad: H0 mu_g >= delta vs H1 mu_g < delta, cota superior BCa. p = max de ambos.
@@ -22,10 +31,12 @@ from src.evaluation.runner import par_cost, primal_integral
 from src.statistical.stats_utils import (bca_interval, bca_upper_p, bootstrap_ci, friedman_permutation, holm, iut_p,
                                          rank_biserial_paired, signflip_test, t_upper_p, wilcoxon_p)
 
-__all__ = ["STRATS", "ALTS", "strategy_blocks", "h1_tests", "classify", "h2_tests"]
+__all__ = ["STRATS", "ALTS", "REFS", "COMPARATORS", "strategy_blocks", "h1_tests", "classify", "h2_tests"]
 
 STRATS = ("optima", "uniforme", "aleatoria", "todo_exacto", "todo_heuristico")
 ALTS = STRATS[1:]
+REFS = ("gp_libre", "ref_solo_exacto", "ref_solo_heuristica", "ref_hibrido_manual")     # referencias externas (D24, D41)
+COMPARATORS = ALTS + REFS                                                                # familia de H1 (D41)
 
 
 def strategy_blocks(gt: pd.DataFrame, group_of: dict, pb: dict, tau: float, factor: float) -> pd.DataFrame:
@@ -37,19 +48,26 @@ def strategy_blocks(gt: pd.DataFrame, group_of: dict, pb: dict, tau: float, fact
     return d.groupby(["instance", "group"])[["cpu", "gap", "par", "pint"]].mean().reset_index()
 
 
-def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, sens_deltas, perm_kw: dict, n_boot: int) -> dict:
+def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, sens_deltas, perm_kw: dict, n_boot: int,
+             delta_cost: float = 0.0, sens_cost=(), comparators=ALTS) -> dict:
+    """Contrastes de H1 por comparador. Con los valores por omision (`delta_cost` = 0, `comparators` = ALTS) las columnas
+    primarias coinciden con la superioridad de V9c/D31; la corrida 3 pasa `delta_cost` > 0 y COMPARATORS (D41)."""
     wide = lambda m: blocks.pivot(index="instance", columns="group", values=m)
     cost, gap, par, pint = wide("cpu"), wide("gap"), wide("par"), wide("pint")
     rows = []
-    for j in ALTS:
+    for j in comparators:
         if j in coincide or j not in cost:
             rows.append(dict(alt=j, evaluable=False, note=f"coincide con la {coincide.get(j, 'optima')}" if j in coincide else "sin datos"))
             continue
         D = (cost[j] - cost["optima"]).to_numpy()
         E = (gap["optima"] - gap[j]).to_numpy()
         p_c, p_q = signflip_test(D, "greater", **perm_kw), bca_upper_p(E, delta, n_boot=n_boot)
+        p_c_ni = signflip_test(D + delta_cost, "greater", **perm_kw)       # H0: mu_D <= -delta_c (la optima cuesta delta_c mas)
         lo, hi = bca_interval(D, n_boot=n_boot)
         rows.append(dict(alt=j, evaluable=True, n=len(D), mean_D=float(D.mean()), median_D=float(np.median(D)), D_ci_lo=lo, D_ci_hi=hi,
+                         delta_cost=float(delta_cost), p_cost_ni=p_c_ni, p_cost_ni_wilcoxon=wilcoxon_p(D + delta_cost, "greater"),
+                         **{f"p_cost_ni_m{dc:g}": signflip_test(D + dc, "greater", **perm_kw) for dc in sens_cost},
+                         p_j_ni=iut_p(p_c_ni, p_q),
                          rank_biserial=rank_biserial_paired(D), p_cost=p_c, p_cost_wilcoxon=wilcoxon_p(D, "greater"),
                          p_cost_par=signflip_test((par[j] - par["optima"]).to_numpy(), "greater", **perm_kw),
                          frac_par_ties=float(np.mean(np.isclose(par[j], par["optima"]))),
@@ -62,9 +80,15 @@ def h1_tests(blocks: pd.DataFrame, coincide: dict, delta: float, alpha: float, s
     t = pd.DataFrame(rows)
     ev = t.evaluable.astype(bool)
     t["p_holm"] = np.nan
+    t["p_holm_ni"] = np.nan
     if ev.any():
         t.loc[ev, "p_holm"] = holm(t.loc[ev, "p_j"].tolist())
+        t.loc[ev, "p_holm_ni"] = holm(t.loc[ev, "p_j_ni"].tolist())
     classify(t, alpha)
+    # D41 (primaria): H1 se sostiene frente a j si la optima no es inferior en costo ni en calidad (Holm sobre la familia)
+    t["h1_sostenida"] = [bool(p < alpha) if e else None for p, e in zip(t["p_holm_ni"], ev)]
+    t["conclusion_h1"] = ["no evaluable" if not e else "H1 sostenida (no inferior en costo y calidad)" if h
+                          else "H1 no sostenida" for e, h in zip(ev, t["h1_sostenida"])]
     refs = blocks[~blocks.group.isin(STRATS)].groupby("group")[["cpu", "gap", "par", "pint"]].mean()
     stat, p = friedman_permutation(cost[[c for c in STRATS if c in cost]].dropna(axis=1))
     return dict(tests=t, refs=refs, friedman=dict(stat=stat, p=p, n_blocks=len(cost)),

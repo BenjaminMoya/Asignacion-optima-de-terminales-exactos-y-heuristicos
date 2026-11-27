@@ -38,7 +38,8 @@ def test_partitions_stratified_disjoint_and_test_is_new(tmp_path, monkeypatch):
     assert len(cands) == 6 * cfg["test_screen"]["factor"] * cfg["test_per_class"]["pfsp"]
     screen = {c.name: c.lower_bound * (100 + int(c.name[-2:])) // 100 + 1 for c in cands}   # ficticia: gap ~ k %
     sel = testgen.select_pfsp(screen)
-    assert len(sel) == 24 and all(int(x[-2:]) >= 36 for x in sel)          # las 4 de mayor gap de cada clase (k = 36..39)
+    per, n_cand = cfg["test_per_class"]["pfsp"], cfg["test_screen"]["factor"] * cfg["test_per_class"]["pfsp"]
+    assert len(sel) == 6 * per and all(int(x[-2:]) >= n_cand - per for x in sel)   # las `per` de mayor gap de cada clase
     monkeypatch.setattr(testgen, "SELECTION_FILE", tmp_path / "sel.json")
     (tmp_path / "sel.json").write_text(json.dumps(dict(selected=sel)))
     for dom in ("bpp", "pfsp"):
@@ -60,8 +61,14 @@ def test_partitions_stratified_disjoint_and_test_is_new(tmp_path, monkeypatch):
 
 def test_test_seeds_follow_public_rule_and_differ_from_official():
     import hashlib
-    h = hashlib.sha256("tesis-v9c-prueba|pfsp|50x10|0".encode()).digest()
+    rule = load("full")["partition"]["test_rule"]
+    assert rule == "tesis-v9c-prueba-c3"                                   # D40: regla de la corrida 3
+    h = hashlib.sha256(f"{rule}|pfsp|50x10|0".encode()).digest()
     assert seed_for("pfsp", "50x10", 0) == int.from_bytes(h[:4], "big") >> 1
+    # la prueba de la corrida 3 es un conjunto NUEVO: ninguna semilla coincide con la regla descartada de la corrida 2
+    old = {seed_for(d, k, j, "tesis-v9c-prueba") for d in ("bpp", "pfsp") for k in ("t60", "t120", "t249", "50x10", "100x20") for j in range(40)}
+    new = {seed_for(d, k, j) for d in ("bpp", "pfsp") for k in ("t60", "t120", "t249", "50x10", "100x20") for j in range(40)}
+    assert not old & new
     assert not {seed_for("pfsp", k, j) for k in PFSP_CLASSES for j in range(4)} & {s for _, _, s in taillard_seeds().values()}
     assert _cand_names() == _cand_names()   # determinista
 

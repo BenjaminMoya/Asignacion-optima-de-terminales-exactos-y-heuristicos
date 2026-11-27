@@ -5,6 +5,7 @@ curvas en escalones. Por eso el costo se mide con `time.perf_counter` (resolucio
 fijados a un nucleo fisico propio y con prioridad alta, donde el tiempo de pared coincide con el CPU del proceso. La
 equivalencia no se supone: se calibra contra `process_time` (`calibrate`) y se vigila en cada bloque de corridas con una
 prueba de trabajo fijo (`canary`). Si la calibracion falla, el modo `coarse` vuelve a `process_time` y sube `b_min`.
+El canario mide siempre con `perf_counter` (D38), tambien en modo `coarse`.
 """
 from __future__ import annotations
 
@@ -138,14 +139,19 @@ def calibrate(seconds: float = 2.0, reps: int = 5) -> dict:
 
 
 def canary(iters: int, reps: int = 3) -> float:
-    """Duracion mediana (s, con `clock`) de `reps` trabajos fijos de `iters` iteraciones.
+    """Duracion mediana (s, de PARED) de `reps` trabajos fijos de `iters` iteraciones.
 
     La mediana de varias ejecuciones cortas descarta los picos aislados de interrupciones del sistema (medidos en
     1 de cada ~30 ejecuciones, de hasta +6 %), que no indican un cambio de regimen de la maquina.
+
+    D38: el canario se mide SIEMPRE con `perf_counter`, tambien en modo `coarse`. Con `process_time` (tick de 15,625 ms) un
+    canario de 0,07 s dura 3 o 4 ticks, de modo que su desvio relativo salta entre valores discretos (+-25 %, +-33 %) que
+    reflejan la cuantizacion del reloj y no el regimen de la maquina (corrida 2: 2 a 6 valores distintos en todas las
+    etapas). Un reloj de pared en un proceso fijado a un nucleo si detecta la preempcion, que es lo que el canario vigila.
     """
     ds = []
     for _ in range(reps):
-        t = clock()
+        t = time.perf_counter()
         work(iters)
-        ds.append(clock() - t)
+        ds.append(time.perf_counter() - t)
     return sorted(ds)[len(ds) // 2]

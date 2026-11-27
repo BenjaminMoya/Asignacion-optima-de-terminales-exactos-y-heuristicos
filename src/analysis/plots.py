@@ -169,43 +169,56 @@ def fig_surrogate(sur: pd.DataFrame, out: Path) -> str:
 
 
 # --- OE5 -----------------------------------------------------------------------------------
+H1_COMPS = ["uniforme", "aleatoria", "todo_exacto", "todo_heuristico", "gp_libre", "ref_solo_exacto", "ref_solo_heuristica",
+            "ref_hibrido_manual"]
+H1_LABELS = ["uniforme", "aleatoria", "todo\nexacto", "todo\nheur.", "GP\nlibre", "solo\nexacto", "solo\nheur.", "hibrido\nmanual"]
+
+
 def fig_h1(blocks: dict, tests: dict, delta: float, out: Path) -> str:
-    fig, axes = plt.subplots(2, len(blocks), figsize=(6 * len(blocks), 7), squeeze=False)
+    """H1 (D41). Etiqueta superior: resultado de la prueba PRIMARIA (no inferioridad en costo y calidad, Holm) y, debajo, el
+    tipo secundario (D31). Lineas rojas: margenes de no inferioridad (-delta_c en costo; delta en calidad)."""
+    nc = len(H1_COMPS)
+    fig, axes = plt.subplots(2, len(blocks), figsize=(9 * len(blocks), 7.5), squeeze=False)
     for c, (dom, b) in enumerate(blocks.items()):
         w = b.pivot(index="instance", columns="group", values="cpu")
-        wg = b.pivot(index="instance", columns="group", values="gap")
         t = tests[dom].set_index("alt")
+        dcost = float(t["delta_cost"].dropna().iloc[0]) if "delta_cost" in t and t["delta_cost"].notna().any() else 0.0
         ax = axes[0][c]
-        for k, j in enumerate(["uniforme", "aleatoria", "todo_exacto", "todo_heuristico"]):
+        for k, j in enumerate(H1_COMPS):
             if j not in w or "optima" not in w:
                 continue
             D = (w[j] - w["optima"]).to_numpy()
-            ax.scatter(np.full(len(D), k) + np.random.default_rng(k).uniform(-.15, .15, len(D)), D, s=10, color=STRAT[j], alpha=.6)
+            ax.scatter(np.full(len(D), k) + np.random.default_rng(k).uniform(-.15, .15, len(D)), D, s=8, color=STRAT[j], alpha=.6)
             if j in t.index and t.loc[j, "evaluable"]:
                 ax.errorbar(k + .3, t.loc[j, "mean_D"], yerr=[[t.loc[j, "mean_D"] - t.loc[j, "D_ci_lo"]], [t.loc[j, "D_ci_hi"] - t.loc[j, "mean_D"]]],
                             fmt="D", color="k", ms=4, capsize=3)
-                ax.text(k, 0.98, f"{t.loc[j, 'type'] if 'type' in t else ''}\nHolm p={t.loc[j, 'p_holm']:.3g}", fontsize=6,
+                ok = "sostenida" if t.loc[j, "h1_sostenida"] in (True, "True") else "no sost."
+                ax.text(k, 0.98, f"H1 {ok}\nHolm {t.loc[j, 'p_holm_ni']:.2g}\n({t.loc[j, 'type']})", fontsize=5.5,
                         ha="center", va="top", transform=ax.get_xaxis_transform())
             else:
                 ax.text(k, 0, "coincide", fontsize=7, ha="center", color=C["grey"])
         ax.axhline(0, color="k", lw=.8)
-        ax.set_xticks(range(4), ["uniforme", "aleatoria", "todo exacto", "todo heur."])
+        if dcost:
+            ax.axhline(-dcost, color=C["red"], ls="--", lw=1, label=f"margen de costo -delta_c = {-dcost:.2f} s")
+            ax.legend(fontsize=7, loc="lower left")
+        ax.set_xticks(range(nc), H1_LABELS, fontsize=7)
         ax.set_ylabel("D_j = C_j - C_optima (CPU consumido, s)")
         ax.set_title(f"{dom.upper()}: costo")
         ax = axes[1][c]
-        for k, j in enumerate(["uniforme", "aleatoria", "todo_exacto", "todo_heuristico"]):
+        for k, j in enumerate(H1_COMPS):
             if j in t.index and t.loc[j, "evaluable"]:
                 ax.errorbar(k, t.loc[j, "mean_E"], yerr=[[0], [t.loc[j, "E_upper95"] - t.loc[j, "mean_E"]]], fmt="o", color=STRAT[j],
                             capsize=4, lolims=False)
                 ax.plot([k - .15, k + .15], [t.loc[j, "E_upper95"]] * 2, color=STRAT[j])
         ax.axhline(delta, color=C["red"], ls="--", lw=1, label=f"margen delta = {delta} pp")
         ax.axhline(0, color="k", lw=.6)
-        ax.set_xticks(range(4), ["uniforme", "aleatoria", "todo exacto", "todo heur."])
+        ax.set_xticks(range(nc), H1_LABELS, fontsize=7)
         ax.set_ylabel("E_j = G_optima - G_j (pp)")
         ax.set_title(f"{dom.upper()}: calidad")
         ax.legend(fontsize=7)
-    fig.suptitle("H1 en prueba. Arriba: diferencias de CPU por instancia (rombo = media e IC BCa). Abajo: media de E y cota\n"
-                 "superior BCa al 95 % (no inferior si queda bajo delta). Etiqueta = tipo de comparacion (D31) y p de Holm", y=1.03)
+    fig.suptitle("H1 en prueba (D41). Arriba: diferencias de CPU por instancia (rombo = media e IC BCa); no inferior en costo si el IC queda sobre\n"
+                 "-delta_c. Abajo: media de E y cota superior BCa al 95 % (no inferior si queda bajo delta). Etiqueta: H1 (primaria), "
+                 "p de Holm y tipo D31 (secundaria)", y=1.03)
     return _save(fig, out, "F07_H1")
 
 

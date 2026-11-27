@@ -24,7 +24,7 @@ from src.pipeline.common import refs, setup_terminals, theta
 from src.pipeline.core import Ctx
 from src.pipeline.oe4 import candidate_pop, load_alloc
 from src.profiling.exporter import state_of_gap
-from src.statistical.hypotheses import ALTS, h1_tests, h2_tests, strategy_blocks
+from src.statistical.hypotheses import COMPARATORS, h1_tests, h2_tests, strategy_blocks
 from src.statistical.stats_utils import power_noninferiority
 
 
@@ -86,29 +86,38 @@ def run(ctx: Ctx) -> None:
         blocks = strategy_blocks(gt, gof, pb, tau, factor)
         klass = {i.name: i.klass for i in test}
         blocks.assign(klass=blocks.instance.map(klass)).to_csv(ctx.cfg.path("oe5", f"h1_blocks_{dom}.csv"), index=False)
-        h1 = h1_tests(blocks, coincide, o5["delta_pp"], o5["alpha"], o5["delta_sensitivity"], perm_kw, o5["bca_boot"])
+        # D41: margen de costo = fraccion de B (convencion, fijada antes de generar la prueba) y familia COMPARATORS
+        dc, dcs = o5["delta_cost_frac"] * B, [x * B for x in o5["delta_cost_sensitivity"]]
+        h1_kw = dict(delta_cost=dc, sens_cost=dcs, comparators=COMPARATORS)
+        h1 = h1_tests(blocks, coincide, o5["delta_pp"], o5["alpha"], o5["delta_sensitivity"], perm_kw, o5["bca_boot"], **h1_kw)
         h1["tests"].assign(domain=dom).to_csv(ctx.cfg.path("oe5", f"h1_tests_{dom}.csv"), index=False)
         h1["means"].to_csv(ctx.cfg.path("oe5", f"h1_means_{dom}.csv"))
         if dom == "pfsp":            # D35: sensibilidad con la cota inferior de Taillard como referencia del gap
             lb = load_bks(ctx.cfg.out / "bks").set_index("name").lower.astype(float)
             g_lb = gt.assign(gap=100 * (gt.cost - gt.instance.map(lb)) / gt.instance.map(lb))
             h1lb = h1_tests(strategy_blocks(g_lb, gof, pb, tau, factor), coincide, o5["delta_pp"], o5["alpha"], o5["delta_sensitivity"],
-                            perm_kw, o5["bca_boot"])["tests"]
+                            perm_kw, o5["bca_boot"], **h1_kw)["tests"]
             h1lb.assign(domain=dom, reference="cota inferior").to_csv(ctx.cfg.path("oe5", f"h1_tests_lb_{dom}.csv"), index=False)
             ctx.gate("oe5", "h1_pfsp_sensibilidad_cota_inferior", None, "; ".join(
-                f"{x.alt}: {x.conclusion}" for x in h1lb.itertuples() if x.evaluable))
+                f"{x.alt}: {x.conclusion_h1}" for x in h1lb.itertuples() if x.evaluable))
         # anytime por estrategia (C3) y descriptivo de la posicion
         anyt = gt[["tree", "instance", "seed", "cum", "gaps"]].assign(group=gt.tree.map(gof))
         anyt.to_json(ctx.cfg.path("oe5", f"anytime_{dom}.json"), orient="records")
         from src.pipeline.common import cuts as _cuts
         cu, zt = _cuts(ctx)
         position_profile(gt, cu, zt).assign(domain=dom).to_csv(ctx.cfg.path("oe5", f"position_{dom}.csv"), index=False)
-        # potencia (Anexo D): diferencias de calidad observadas en validacion, n de prueba, Holm de 4
+        # potencia (Anexo D, D40): diferencias de calidad observadas en validacion, n de prueba, Holm sobre la familia.
+        # `power`: diferencia verdadera nula (criterio declarado, conservador); `power_obs`: en el efecto medio observado en
+        # validacion (informativa)
         wv = bv.pivot(index="instance", columns="group", values="gap")
-        pw = [dict(domain=dom, alt=j, n_test=len(test), sd_E=float((wv["optima"] - wv[j]).std(ddof=1)),
-                   power=power_noninferiority((wv["optima"] - wv[j]).to_numpy(), len(test), o5["delta_pp"], o5["alpha"], 4,
-                                              o5["power_sims"]))
-              for j in ALTS if j in wv and "optima" in wv and j not in coincide]
+        comps = [j for j in COMPARATORS if j in wv and "optima" in wv and j not in coincide]
+        pw = [dict(domain=dom, alt=j, n_test=len(test), m_family=len(comps), mean_E_val=float((wv["optima"] - wv[j]).mean()),
+                   sd_E=float((wv["optima"] - wv[j]).std(ddof=1)),
+                   power=power_noninferiority((wv["optima"] - wv[j]).to_numpy(), len(test), o5["delta_pp"], o5["alpha"], len(comps),
+                                              o5["power_sims"]),
+                   power_obs=power_noninferiority((wv["optima"] - wv[j]).to_numpy(), len(test), o5["delta_pp"], o5["alpha"], len(comps),
+                                                  o5["power_sims"], shift=float((wv["optima"] - wv[j]).mean())))
+              for j in comps]
         pd.DataFrame(pw).to_csv(ctx.cfg.path("oe5", f"power_{dom}.csv"), index=False)
         # --- H2: diseno sobre entrenamiento, calidad de los elegidos en prueba
         cands = candidate_pop(dom, alloc)
@@ -153,14 +162,17 @@ def run(ctx: Ctx) -> None:
                             n_eq=n_eq, friedman=h1["friedman"])
         for t in h1["tests"].itertuples():
             pi = f"; integral primal Holm {t.p_integral_holm:.4f}" if t.type == "compromiso" else ""
-            ctx.gate("oe5", f"h1_{dom}_{t.alt}", None if not t.evaluable else bool(t.p_holm < o5["alpha"]),
-                     t.note if not t.evaluable else f"{t.type}: p_costo {t.p_cost:.4f}, p_calidad {t.p_quality:.4f}, p_j {t.p_j:.4f}, "
-                     f"Holm {t.p_holm:.4f}{pi} ({t.conclusion}); media D {t.mean_D:.3f}, media E {t.mean_E:.3f} pp")
+            # D41: la compuerta es la prueba PRIMARIA (no inferioridad en costo y calidad); la clasificacion D31 es secundaria
+            ctx.gate("oe5", f"h1_{dom}_{t.alt}", None if not t.evaluable else bool(t.h1_sostenida),
+                     t.note if not t.evaluable else f"{t.conclusion_h1}: p_costo_ni {t.p_cost_ni:.4f} (margen {t.delta_cost:.3f} s), "
+                     f"p_calidad {t.p_quality:.4f}, p_j_ni {t.p_j_ni:.4f}, Holm_ni {t.p_holm_ni:.4f}; secundaria (D31): {t.type}, "
+                     f"Holm superioridad {t.p_holm:.4f}{pi}; media D {t.mean_D:.3f} s, media E {t.mean_E:.3f} pp")
         ctx.gate("oe5", f"h2_{dom}", bool(h2["p"] < o5["alpha"]), f"razon media {h2['mean_ratio']:.3f} (ahorro {h2['saving']:.1%}), "
                  f"p_ahorro {h2['p_saving']:.4f}; regret medio {h2['mean_regret_pp']:.3f} pp, p_calidad {h2['p_quality']:.4f}; "
                  f"p {h2['p']:.4f} ({h2['conclusion']})")
         for x in pw:
             ctx.gate("oe5", f"potencia_{dom}_{x['alt']}", bool(x["power"] >= 0.80), f"potencia simulada {x['power']:.2f} con n = "
-                     f"{x['n_test']} (Holm de 4; criterio 0,80)")
+                     f"{x['n_test']} (Holm de {x['m_family']}; diferencia verdadera nula; criterio 0,80); en el efecto observado en "
+                     f"validacion ({x['mean_E_val']:+.2f} pp): {x['power_obs']:.2f} (informativa)")
         ctx.gate("oe5", f"n_eq_{dom}", None, f"perfilado {c_prof:.0f} s de CPU; ahorro por diseno {saving:.1f} s; N_eq = {n_eq:.1f}")
     ctx.cfg.path("oe5", "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf8")

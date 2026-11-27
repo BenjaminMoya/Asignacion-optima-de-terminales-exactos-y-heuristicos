@@ -18,8 +18,11 @@ clock:
 partition:                        # D26 y D34 (DECISIONES_DISENO_V9c.md)
   seed: 20261124                  # [conv] reparto aleatorio estratificado por clase de las instancias oficiales
   per_class: {bpp: {train: 7, val: 6}, pfsp: {train: 3, val: 3}}
-  test_rule: "tesis-v9c-prueba"   # semilla = 31 bits de SHA-256("<regla>|<dominio>|<clase>|<k>"), fijada antes de generar
-  test_per_class: {bpp: 7, pfsp: 4}
+  test_rule: "tesis-v9c-prueba-c3"   # D40: regla NUEVA de la corrida 3 (la de la corrida 2, "tesis-v9c-prueba", queda descartada:
+                                     # su prueba fue observada). Semilla = 31 bits de SHA-256("<regla>|<dominio>|<clase>|<k>"),
+                                     # fijada y registrada en un commit fechado ANTES de generar.
+  test_per_class: {bpp: 20, pfsp: 10}   # D40: n = 60 por dominio (corrida 2: 21 y 24); potencia 0,80 frente a los comparadores
+                                        # no degenerados, calculada con diferencias de VALIDACION (no de prueba)
   test_screen: {factor: 10, seconds: 5}   # D35: PFSP replica la seleccion de Taillard: 10 candidatas por instancia conservada,
                                           # resolucion breve (1 IG de 5 s desde NEH) y se conservan las de mayor gap a la cota inferior
   equivalence: {n_mc: 10000, alpha: 0.05}   # D35: permutacion de dos muestras por clase y descriptor, Holm
@@ -91,6 +94,8 @@ oe5:
   seeds: 30
   delta_pp: 0.5                   # [der] menor que el estado mas estrecho (s3, 1 pp)
   delta_sensitivity: [0.25, 1.0]
+  delta_cost_frac: 0.05           # [conv] D41: margen de no inferioridad en COSTO = 5 % de B (0,25 s con B = 5 s); fijado antes de la prueba
+  delta_cost_sensitivity: [0.025, 0.10]   # 2,5 % y 10 % de B
   alpha: 0.05
   savings_threshold: 0.70         # [conv] ahorro >= 30 % (meta de OE4)
   savings_sensitivity: [0.5, 0.9]
@@ -119,7 +124,7 @@ quick:
   budgets: {levels: 7}
   censoring: {pilot: {seeds: 2, instances_per_class: 2, budgets_idx: [0, 3, 6]}}
   bks: {bpp_cap_s: 20, bpp_global_budget_h: 0.05, pfsp_new_ig: {runs: 2, seconds: 2}}
-  partition: {equivalence: {n_mc: 2000}, test_screen: {seconds: 0.5}}
+  partition: {equivalence: {n_mc: 2000}, test_screen: {seconds: 0.5}}   # ojo: testgen lee el perfil `full` (test_per_class, test_rule) tambien en el humo
   model: {depths_verify: [2, 3], n_candidates: 10, solver_seeds: 5, kbest: 60, kbest_max: 240}
   oe4: {exec_seeds: 3, design_seeds: 10, t_first: [3, 5], instances_per_class: 5}
   oe5: {instances_per_class: 5, seeds: 5, perm_mc: 5000, bca_boot: 2000, power_sims: 300, gp: {pop: 5, gens: 3, seeds: 5, fitness_instances: 3}}

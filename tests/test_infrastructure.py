@@ -31,6 +31,21 @@ def test_fine_clock_resolution_and_calibration():
     assert timing.b_min_for(0.015625) == 0.15625 and timing.b_min_for(2e-7) == 0.01
 
 
+def test_canary_uses_wall_clock_in_any_mode_d38():
+    """D38: en modo `coarse` el canario NO se cuantiza con el tick de process_time (15,6 ms): sus duraciones son continuas."""
+    import os
+    prev, prev_env = timing.mode(), os.environ.get("TESIS_CLOCK")
+    try:
+        timing.set_mode("coarse")
+        iters = int(timing.calibrate(0.3, 1)["iters_per_s"] * 0.07)
+        ds = [timing.canary(iters, reps=1) for _ in range(25)]
+    finally:
+        timing.set_mode(prev)
+        if prev_env is None:
+            os.environ.pop("TESIS_CLOCK", None)
+    assert len(set(ds)) > 15                                                     # con process_time habria 2 a 4 valores
+
+
 def test_physical_cores_partition_logical_processors():
     cores = timing.physical_cores()
     flat = [c for core in cores for c in core]

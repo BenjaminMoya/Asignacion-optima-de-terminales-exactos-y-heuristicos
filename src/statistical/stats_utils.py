@@ -165,14 +165,16 @@ def bootstrap_ci(fn, *arrays, n: int = 2000, alpha: float = 0.05, seed: int = 0)
 
 
 def power_noninferiority(pool, n: int, margin: float, alpha: float = 0.05, m_comparisons: int = 4, n_sim: int = 2000,
-                         n_boot: int = 500, seed: int = 0) -> float:
-    """Potencia simulada de la no inferioridad con diferencia verdadera nula (Anexo D).
+                         n_boot: int = 500, seed: int = 0, shift: float = 0.0) -> float:
+    """Potencia simulada de la no inferioridad con diferencia verdadera nula (Anexo D) o igual a `shift`.
 
-    Remuestrea `n` pares de `pool` (diferencias observadas en validacion, centradas en 0) y aplica la cota superior
-    bootstrap percentil con nivel alpha / m_comparisons (Bonferroni: cota conservadora de Holm). Se usa el percentil y no
-    BCa dentro de la simulacion por costo de computo; es una aproximacion declarada.
+    Remuestrea `n` pares de `pool` (diferencias observadas en validacion, centradas en `shift`; 0 por omision: criterio
+    declarado en V9c) y aplica la cota superior bootstrap percentil con nivel alpha / m_comparisons (Bonferroni: cota
+    conservadora de Holm). Se usa el percentil y no BCa dentro de la simulacion por costo de computo; es una aproximacion
+    declarada. Con `shift` igual a la diferencia media observada en validacion se obtiene la potencia en el efecto esperado
+    (D40; informativa).
     """
-    c = np.asarray(pool, float) - np.mean(pool)
+    c = np.asarray(pool, float) - np.mean(pool) + shift
     if not len(c):
         return float("nan")
     rng = np.random.default_rng(seed)

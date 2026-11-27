@@ -91,9 +91,12 @@ def run(ctx: Ctx) -> None:
     md += [f"# Informe de experimentacion (perfil `{ctx.cfg.profile}`, configuracion `{ctx.cfg.hash[:10]}`)", ""]
     if ctx.cfg.profile == "quick":
         md += ["> **Perfil de humo: estos resultados NO son experimentales.** Solo validan que el flujo corre de punta a punta.", ""]
-    md += ["> **Prueba con instancias nuevas (D34, D35).** Ninguna instancia de prueba influyo en las decisiones de diseno; "
-           "el protocolo no fue preregistrado, por lo que los p-valores se informan como evaluacion sobre datos no vistos, "
-           "no como contraste confirmatorio.", "",
+    md += ["> **Prueba con instancias nuevas (D34, D35, D40).** Ninguna instancia de ESTE conjunto de prueba influyo en las "
+           "decisiones de diseno. Si, en cambio, el diseno de H1 (no inferioridad con margen de costo, familia de comparadores) "
+           "y el tamano de la prueba se decidieron tras observar la corrida 2 sobre otro conjunto de prueba, ya descartado "
+           "(D38-D43); eso se declara como ajuste posterior. El protocolo se congelo por escrito antes de generar estas "
+           "instancias, pero no se registro en un servicio externo con sello de fecha: los p-valores se informan como "
+           "evaluacion sobre datos no vistos, no como contraste confirmatorio preregistrado.", "",
            f"Reloj: modo `{env['clock_mode']}` (desviacion maxima de calibracion {env['calibration_worst_dev']:.2%}); "
            f"b_min = {1e3 * env['b_min']:.1f} ms; {len(env['theta'])} niveles de presupuesto; commit `{env['versions'].get('git_commit', '?')[:10]}`.", "",
            "## Compuertas de aceptacion", "",
@@ -128,9 +131,11 @@ def run(ctx: Ctx) -> None:
         md += ["## OE5: H1 (asignacion, prueba)", ""]
         for d in doms:
             t = h1t[d]
-            cols = [c for c in ["alt", "type", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "rank_biserial", "p_cost", "p_cost_wilcoxon",
-                                "p_cost_par", "frac_par_ties", "p_cost_integral",
-                                "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j", "p_holm", "p_integral_holm", "conclusion", "note"] if c in t]
+            # primarias (D41): no inferioridad en costo y calidad; secundarias: superioridad y clasificacion D31
+            cols = [c for c in ["alt", "evaluable", "n", "mean_D", "D_ci_lo", "D_ci_hi", "delta_cost", "p_cost_ni", "p_cost_ni_wilcoxon",
+                                "mean_E", "E_upper95", "p_quality", "p_quality_t", "frac_E_zero", "p_j_ni", "p_holm_ni", "conclusion_h1",
+                                "type", "rank_biserial", "p_cost", "p_cost_wilcoxon", "p_cost_par", "frac_par_ties", "p_cost_integral",
+                                "p_j", "p_holm", "p_integral_holm", "conclusion", "note"] if c in t]
             md += [f"### {d.upper()}", "", _md(t[cols], 4), "", "Potencia (validacion):", "", _md(_read(ctx, "oe5", f"power_{d}.csv")), "",
                    "Medias por estrategia (CPU en s, gap en %, PAR en s, integral primal en %):", "", _md(_read(ctx, "oe5", f"h1_means_{d}.csv")), "",
                    "Por clase de tamano (descriptivo, D33; CPU en s / gap en %):", "", _md(_by_class(_read(ctx, "oe5", f"h1_blocks_{d}.csv"))), ""]
